@@ -21,10 +21,9 @@ from model_price.errors import SourceError
 from model_price.lifecycle import retired_model_ids, scan_lifecycle
 from model_price.lifecycle_sources import (
     ALIYUN_NOTICE_API,
-    ALIYUN_RETIRED_MODELS_URL,
     SOURCES,
+    aliyun_index_models,
     aliyun_notice,
-    aliyun_retired_events,
     bedrock_events,
     read_events,
 )
@@ -41,7 +40,6 @@ class FixtureClient:
     def __init__(self, unreachable: tuple[str, ...] = ()) -> None:
         self.documents = {
             SOURCES["aliyun"]: (FIXTURES / "aliyun-retirement-index.md").read_text(),
-            ALIYUN_RETIRED_MODELS_URL: (FIXTURES / "aliyun-retired-models.md").read_text(),
             SOURCES["aws-bedrock"]: (FIXTURES / "bedrock-retirements.md").read_text(),
         }
         self.notices = json.loads((FIXTURES / "aliyun-retirement-notices.json").read_text())
@@ -54,7 +52,10 @@ class FixtureClient:
         self.calls.append(url)
         if url in self.unreachable:
             raise SourceError(f"connection failed for help.aliyun.com; source: {url}")
-        return self.documents[url]
+        try:
+            return self.documents[url]
+        except KeyError as exc:
+            raise SourceError(f"unmapped test URL: {url}") from exc
 
 
 class AliyunRetirementTests(unittest.TestCase):
@@ -64,14 +65,39 @@ class AliyunRetirementTests(unittest.TestCase):
     def notice(self, identifier: str) -> list[dict[str, Any]]:
         return aliyun_notice(self.client.notices[identifier], "https://www.aliyun.com/notice/" + identifier)
 
-    def test_current_and_retired_ids_are_read_without_the_price_catalogue(self) -> None:
+    def test_index_tables_supply_dates_ids_and_sections(self) -> None:
         source, events, image_only_dates = read_events("aliyun", self.client, [])
         self.assertEqual(source, SOURCES["aliyun"])
-        self.assertIn("qwen-turbo", {item["model_id"] for item in events})
-        self.assertIn("qwen-max-2024-04-03", {item["model_id"] for item in events})
-        self.assertEqual(image_only_dates, [])
+        found = {item["model_id"]: item for item in events}
+        self.assertEqual(found["qwen-turbo"]["notice_status"], "scheduled")
+        self.assertEqual(found["qwen-turbo"]["eos_at"], "2026-10-10T10:00+08:00")
+        self.assertEqual(found["qwen-turbo"]["announced_at"], "2026-04-13T16:49:54+08:00")
+        self.assertEqual(found["qwen3-8b"]["notice_status"], "retired")
+        self.assertEqual(found["qwen3-8b"]["eos_at"], "2026-10-10")
+        self.assertEqual(found["gte-rerank"]["replacement"], "qwen3-rerank")
+        self.assertEqual(image_only_dates, ["2026-01-30"])
         self.assertEqual(len(self.client.calls), len(set(self.client.calls)))
-        self.assertEqual(self.client.calls.count(ALIYUN_RETIRED_MODELS_URL), 1)
+        self.assertNotIn("rate-limit", " ".join(self.client.calls))
+
+    def test_nested_notes_and_namespaced_ids_stay_literal(self) -> None:
+        self.assertEqual(
+            aliyun_index_models(
+                "qwen-image-edit（仅美东（弗吉尼亚）的美国部署模式）、kimi/kimi-k2.5"
+            ),
+            ["qwen-image-edit", "kimi/kimi-k2.5"],
+        )
+
+    def test_an_unreadable_bulletin_keeps_the_index_facts(self) -> None:
+        client = FixtureClient(
+            unreachable=(
+                f"{ALIYUN_NOTICE_API}?language=zh&website=cn&id=118177",
+            )
+        )
+        _, events, _ = read_events("aliyun", client, [])
+        item = next(item for item in events if item["model_id"] == "qwen-turbo")
+        self.assertEqual(item["eos_at"], "2026-10-10T10:00+08:00")
+        self.assertIsNone(item["announced_at"])
+        self.assertEqual(item["notice_status"], "scheduled")
 
     def test_a_schedule_list_after_the_table_is_not_read_as_a_model_list(self) -> None:
         notice = json.loads(json.dumps(self.client.notices["118177"]))
@@ -136,38 +162,6 @@ class AliyunRetirementTests(unittest.TestCase):
         self.assertEqual(events[0]["model_id"], "gte-rerank")
         self.assertEqual(events[0]["replacement"], "qwen3-rerank")
 
-    def test_image_notices_use_dated_official_tabs_and_ignore_active_zero_limits(self) -> None:
-        events = aliyun_retired_events(self.client.documents[ALIYUN_RETIRED_MODELS_URL])
-        self.assertEqual({item["model_id"] for item in events}, {
-            "qwen-max-2024-04-03", "qwen-max-2024-04-28", "qwen-max-0428",
-        })
-        self.assertTrue(all(item["notice_status"] == "retired" for item in events))
-        self.assertTrue(all(item["eos_at"] == "2026-01-30" for item in events))
-        self.assertTrue(all(item["source_url"] == ALIYUN_RETIRED_MODELS_URL for item in events))
-
-    def test_an_image_notice_without_a_matching_tab_fails_the_whole_read(self) -> None:
-        self.client.documents[ALIYUN_RETIRED_MODELS_URL] = self.client.documents[ALIYUN_RETIRED_MODELS_URL].replace("2026年1月30日", "2026年1月31日")
-        with self.assertRaisesRegex(SourceError, "image-only notices"):
-            read_events("aliyun", self.client, [])
-
-    def test_a_withdrawn_retired_model_page_marks_image_batches_without_failing(self) -> None:
-        self.client.documents[ALIYUN_RETIRED_MODELS_URL] = (
-            FIXTURES / "aliyun-rate-limit-withdrawn.md"
-        ).read_text()
-        source, events, image_only_dates = read_events("aliyun", self.client, [])
-        self.assertEqual(source, SOURCES["aliyun"])
-        self.assertEqual(image_only_dates, ["2026-01-30"])
-        names = {item["model_id"] for item in events}
-        self.assertIn("qwen-turbo", names)
-        self.assertNotIn("qwen-max-2024-04-03", names)
-
-    def test_an_unreachable_retired_model_page_keeps_the_readable_notices(self) -> None:
-        client = FixtureClient(unreachable=(ALIYUN_RETIRED_MODELS_URL,))
-        source, events, image_only_dates = read_events("aliyun", client, [])
-        self.assertEqual(source, SOURCES["aliyun"])
-        self.assertEqual(image_only_dates, ["2026-01-30"])
-        self.assertIn("qwen-turbo", {item["model_id"] for item in events})
-
     def test_a_network_failure_is_still_reported_as_a_source_error(self) -> None:
         def fail(url: str) -> str:
             raise SourceError("DNS unavailable: " + url)
@@ -178,10 +172,15 @@ class AliyunRetirementTests(unittest.TestCase):
         self.assertEqual(report["status"], "source_error")
         self.assertIn("DNS unavailable", report["error"])
 
-    def test_an_unreadable_retired_row_is_not_silently_dropped(self) -> None:
-        document = self.client.documents[ALIYUN_RETIRED_MODELS_URL].replace("qwen-max-2024-04-03", "")
-        with self.assertRaisesRegex(SourceError, "unreadable model"):
-            aliyun_retired_events(document)
+    def test_an_unreadable_index_row_is_not_silently_dropped(self) -> None:
+        index = self.client.documents[SOURCES["aliyun"]]
+        for mutation, message in (
+            (index.replace("2026年5月30日", "unreadable"), "unreadable date"),
+            (index.replace("gte-rerank", "GTE RERANK"), "unreadable model"),
+        ):
+            self.client.documents[SOURCES["aliyun"]] = mutation
+            with self.subTest(message=message), self.assertRaisesRegex(SourceError, message):
+                read_events("aliyun", self.client, [])
 
     def test_wrong_bulletin_identity_language_or_status_is_not_accepted(self) -> None:
         original = self.client.notices["118177"]
@@ -212,7 +211,10 @@ class AliyunRetirementTests(unittest.TestCase):
                 self.notice("118177")
 
     def test_invalid_or_empty_indexes_are_source_errors(self) -> None:
-        for index in ("<h1>文档首页</h1>", "# 模型下线机制说明\n## 下线模型列表\n暂无记录"):
+        for index in (
+            "<h1>文档首页</h1>",
+            "# 模型下线机制说明\n## 下线模型列表\n\n## 已下线模型\n\n暂无记录",
+        ):
             self.client.documents[SOURCES["aliyun"]] = index
             with self.subTest(index=index), self.assertRaises(SourceError):
                 read_events("aliyun", self.client, [])
@@ -309,14 +311,11 @@ class RetirementIndependenceTests(unittest.TestCase):
         self.assertEqual(report["lifecycle"]["status"], "baseline_created")
         self.assertIn("qwen-turbo", report["lifecycle"]["retired_model_ids"])
 
-    def test_a_withdrawn_image_only_list_is_stated_in_the_delivery_note(self) -> None:
+    def test_a_row_without_model_ids_is_stated_in_the_delivery_note(self) -> None:
         def fail() -> list[dict[str, Any]]:
             raise SourceError("price API unavailable")
 
         client = FixtureClient()
-        client.documents[ALIYUN_RETIRED_MODELS_URL] = (
-            FIXTURES / "aliyun-rate-limit-withdrawn.md"
-        ).read_text()
         adapter = SimpleNamespace(
             provider_id="aliyun", provider_name="阿里云百炼",
             source_url="https://www.qianwenai.com/models", source_kind="anonymous_api",

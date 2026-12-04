@@ -175,6 +175,35 @@ Tencent bulletin API answers `405` to GET by design; neither is a moved source.
 Google Cloud's lifecycle page answers 53 events, Volcengine 59, Azure 6, MiniMax
 10 legacy entries, and xAI 9 redirect milestones after the URL changes.
 
+### Aliyun and Mistral source formats checked on 2026-12-04
+
+Aliyun's deprecation page moved its model lists out of dated `###` sections and
+the rate-limit document's tab back-fill into two rendered tables under
+`计划下线模型` and `已下线模型`: each row publishes `日期`, `模型 ID`, and a `公告`
+link. `aliyun_events` now reads those rows, splits the model cell on `、` after
+removing nested parenthetical notes, and enriches each literal ID from its linked
+bulletin (announcement time, precise impact point, manual replacement). The
+index's date and section own the EOS and scheduled/retired state. A bulletin
+failure leaves only the enrichment fields empty; an unreadable index date or
+model remains a source error. The obsolete rate-limit tab reader and its URL were
+removed.
+
+Mistral's docs no longer expose its model inventory as a hashed JavaScript
+bundle. The models page now server-renders a lifecycle table and embeds its model
+records in the Next.js flight payload. `mistral_catalogue` reads `slug`, `status`,
+`modelIds`, `deprecatedAt`, `retiredAt`, capabilities, and prose from that literal
+payload, joins replacement names from the rendered table, and keeps the pricing
+adapter's display-name → API-ID mapping. The price controls remain a hash-named
+UI chunk; `MODE_FACTOR_RE` reads its literal multiplier map and the switch label
+states the regional `+10%`. The lifecycle policy now says retired identifiers
+fail with `400 invalid_model` or go to the replacement, so the policy check
+accepts either that wording or the former `404`.
+
+Live reads after the change return 516 Aliyun events, 83 Mistral model records
+(19 priced records), and 61 Mistral lifecycle events. Parsed-cache version 48
+invalidates older source results; catalogue, retirement, and announcement
+baseline versions are unchanged.
+
 ## Model announcements
 
 `model_price/announcements/` reads official publication evidence independently
@@ -260,7 +289,7 @@ source keeps its last successful notice archive.
 | Volcengine Ark | [Model deprecation notice](https://docs.volcengine.com/docs/ark/model-deprecation-notice?lang=zh) | Read the page's official `getDocDetail` `Result.MDContent`, because the rendered HTML sometimes omits its tables. Batch timeline gives announcement/start, EOM, EOS; model rows may override EOS. Some embedding rows state EOM while existing access continues. |
 | Tencent TokenHub | [Product announcement index](https://cloud.tencent.com/document/product/1823/130758) and its linked [individual notices](https://cloud.tencent.com/announce/detail/2469) | Read exact `model` parameters or the literal ID in a labelled 下线模型 field, and prose or labelled 下线时间 schedules. Preserve seconds and separately stated redirect dates. Conditional migrations retain their qualification in `scope`; an announcement-time example of the latest model never becomes a fixed redirect target. Price notices alone are insufficient retirement evidence. Follow up to 17 unique notices, reserving the other three document reads within the default host budget; rolling omissions retain archived events. |
 | Baidu Qianfan | [Retirement mechanism and history](https://cloud.baidu.com/doc/qianfan/s/zmh4stou3) | Historical table gives registration and retirement dates per hosted model, plus recommended replacement. Its example row is excluded. |
-| Aliyun Bailian | [Withdrawal index, official Markdown](https://help.aliyun.com/zh/model-studio/model-depreciation.md), its linked [bulletins](https://www.aliyun.com/notice/118177), and [dated retired-model tabs](https://help.aliyun.com/zh/model-studio/rate-limit.md) | Read the index and each unique bulletin through its anonymous `GET https://t.aliyun.com/abs/bulletin/bulletinDetail?language=zh&website=cn&id=<notice-id>` API. Validate success, notice identity, the domestic platform, and the Chinese withdrawal body in `data.info.detailList`. Model columns, labelled shutdown lists, and explicit single-model shutdown sentences supply literal IDs; a bullet list counts only when it stands before any table, so a notice's later schedule bullets are not read as model names; a family heading does not withdraw its mainline ID, and adjacent model paragraphs stay separate. `publishTime` gives the announcement instant; a published `impactTime` point in `Asia/Shanghai` can refine the prose's day, but a change window never invents a precise EOS. Recommended replacements require manual migration. Older image-only lists used the dated `已下线模型` tabs in the official rate-limit document; checked 2026-10-11 the vendor had emptied that section to a single pointer line, with no tab left in it and the rest of the same document still rendering its own, so when that back-fill is withdrawn or unreachable the affected batch dates are returned as `image_only_dates` and every readable notice still publishes. A dated table that is present but omits one of those batches remains a source error, and a zero limit outside `已下线模型` is not retirement evidence. This reader is independent of price-catalogue success or `OfflineInfo` availability. |
+| Aliyun Bailian | [Withdrawal index, official Markdown](https://help.aliyun.com/zh/model-studio/model-depreciation.md) and its linked [bulletins](https://www.aliyun.com/notice/118177) | Read the index's `计划下线模型` and `已下线模型` tables: each row publishes a date, literal model IDs, and the bulletin link. IDs are split on `、`/commas after removing nested parenthetical notes, so a note or replacement is never a retired ID. Each unique bulletin is read through its anonymous `GET https://t.aliyun.com/abs/bulletin/bulletinDetail?language=zh&website=cn&id=<notice-id>` API for `publishTime`, a published `impactTime` point in `Asia/Shanghai`, and a manual replacement. The index's date and section remain authoritative for EOS and scheduled/retired state; an unreadable bulletin leaves those enrichment fields empty while the index facts stay readable. A missing date, unreadable model, or row without a model list is reported as a source error or `image_only_dates` respectively. This reader is independent of price-catalogue success or `OfflineInfo` availability. |
 | DeepSeek | [Official updates](https://api-docs.deepseek.com/zh-cn/updates/) | One dated entry per release, newest first: `h2` carries `时间: YYYY-MM-DD` and each `h3` under it names a model. A route that does not exist answers HTTP 200 with the docs home page, and the site marks only one of the two spellings canonical, so a response counts only when it names the log. Record only explicit old-version withdrawal and continued routing stated in the changelog; there is no complete future retirement timetable. |
 | Kimi | [Model list](https://platform.kimi.com/docs/models) | Retired-model section gives series-level dates and literal retired IDs. Match a table ID to the longest published series prefix. Since 2026-11-20 the page also lists retired models with `已下线` and no date: those become undated retired notices, while an `预计` month is not turned into an exact EOS. |
 | Xiaomi MiMo | [Deprecation log](https://mimo.mi.com/static/docs/updates/deprecate.md) | Separates the earlier automatic replacement time from the final old-ID expiry time where both are printed. |
@@ -269,7 +298,7 @@ source keeps its last successful notice archive.
 | Anthropic | [Model deprecations](https://platform.claude.com/docs/en/about-claude/model-deprecations) | Deprecated and retired table applies to Anthropic-operated API. A row explicitly marked Retired is down even if its retirement date is blank. Partner platform schedules may differ. Active models' “not sooner than” dates are not shutdown promises. |
 | Google Gemini | [Gemini API deprecations](https://aistudio.google.com/docs/deprecations) | Shutdown dates are the *earliest possible* dates. The page lists already-shutdown models under its **Deprecated models** sections, including rows with no published shutdown date. Only that explicit section confirms retirement; reaching an unshaded row's date does not. |
 | xAI | [Official migration guides](https://docs.grok.com/developers/migration/may-15-retirement) | Old slugs can continue to resolve through automatic redirection, with billing at replacement-model prices. Read the effective PT clock where given; a date-only notice remains date-only. |
-| Mistral AI | [Model directory](https://docs.mistral.ai/models) and [lifecycle policy](https://docs.mistral.ai/inference/model-lifecycle) | The explicit deprecated/retired table's API column selects the literal IDs; its header and body are rendered as separate tables. The same public model data publishes `status`, `metadata.deprecationDate`, `metadata.retirementDate`, and a recommended replacement. Dates are not expanded to aliases absent from that schedule. Deprecation is an announcement, not EOM. The policy explicitly states retired identifiers return 404, so replacements are manual recommendations, not redirects. A currently reassigned alias does not inherit an old revision's EOS. Date-only values and explicit undated Retired statuses remain distinct. |
+| Mistral AI | [Model directory](https://docs.mistral.ai/models) and [lifecycle policy](https://docs.mistral.ai/inference/model-lifecycle) | The page's own flight payload publishes each model's `slug`, `status`, `modelIds`, `deprecatedAt`, `retiredAt`, capabilities, and prose; the rendered deprecated/retired table supplies each scheduled API ID and the recommended replacement. Dates are not expanded to aliases absent from that table. Deprecation is an announcement, not EOM. The policy states retired identifiers fail with `400 invalid_model` or go to the replacement, so replacements remain manual recommendations, not redirects. A currently reassigned alias does not inherit an old revision's EOS. Date-only values and explicit undated Retired statuses remain distinct. |
 | Zhipu BigModel | [GLM-4.5-Flash](https://docs.bigmodel.cn/cn/guide/models/free/glm-4.5-flash.md), [GLM-Z1](https://docs.bigmodel.cn/cn/guide/models/text/glm-z1.md), and [GLM-4.5](https://docs.bigmodel.cn/cn/guide/models/text/glm-4.5.md) model pages | No central retirement feed. Read explicit banner text on these known official pages: a dated shutdown with automatic routing, an undated “已下线” series notice, and undated “即将下线” plans. Only literal named IDs are recorded; a series notice is not expanded into guessed variants. These pages are a maintained source list, not a complete vendor-wide schedule. |
 | OpenRouter | The models API entry itself | Each catalogue entry publishes its own `expiration_date` while the model is still served, so the date is an announced withdrawal rather than the catalogue going quiet. Read from the fresh price records. |
 | Google Cloud Vertex | [Model versions and lifecycle](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions) | One table per modality: the literal model ID, its release date, its retirement date and what replaces it. A date the page qualifies ("July 21, 2027 or later", "No sooner than May 20, 2028") is a floor and is recorded as `eos_earliest`; "No retirement date announced" yields no event. |
@@ -326,12 +355,12 @@ source, without guessing a per-model API documentation URL.
 - Kimi, MiniMax, and Zhipu use the official overview Markdown tables. Section
   headings contribute category/lifecycle information, including Kimi's explicit
   已下线 section.
-- Mistral shares one read of its public model-data bundle across API identity,
-  introductions, and retirement readers. Exact `identifiers.apiNames` select the
-  hosting channel's own `description`, `capabilities`, context/output limits,
-  release date, and lifecycle state. Display names and detail-page slugs are never
-  guessed into API IDs. Third-party models use Mistral's own description. Missing
-  prose leaves an introduction absent while readable prices remain available.
+- Mistral shares one read of its server-rendered model records across API identity,
+  introductions, and retirement readers. Exact `modelIds` select the hosting
+  channel's own `description`, `capabilities`, context/output limits, release
+  date, and lifecycle state. Display names and detail-page slugs are never guessed
+  into API IDs. Third-party models use Mistral's own description. Missing prose
+  leaves an introduction absent while readable prices remain available.
 - OpenRouter describes every entry it lists from its own catalogue: the paragraph
   the API publishes, plus the modalities, the parameters it accepts and the limits
   it states. An entry the vendor charges nothing for says so among those
@@ -653,16 +682,18 @@ than its API. This is runtime report metadata, not part of snapshot identity.
 ### Mistral's public documentation data
 
 `https://docs.mistral.ai/inference/pricing` and `https://docs.mistral.ai/models`
-are dynamic documentation pages without Markdown variants; the lifecycle policy
-does publish `https://docs.mistral.ai/inference/model-lifecycle.md`. Pricing uses
-the shared HTML table reader. The index's own model-data asset declares API names,
-aliases, introductions, capabilities, and retirement metadata. Resolve the current
-hashed `/_next/static/chunks/2894-*.js` asset from that index, then parse only its
-data literals and English translation strings. Never evaluate JavaScript, fetch
-every application bundle, or call the authenticated `/v1/models` endpoint.
-`mistral_catalogue` reuses this capture within one HTTP client/run. An absent
-asset, changed data layout, ambiguous literal API identity, or inconsistent price
-link is a source error; it cannot overwrite a successful baseline.
+are server-rendered documentation pages without Markdown variants; the lifecycle
+policy does publish `https://docs.mistral.ai/inference/model-lifecycle.md`.
+Pricing uses the shared HTML table reader. The models page embeds its own records
+in the Next.js flight payload (`self.__next_f.push([1,"…"])`): API names, status,
+introductions, capabilities, context/output limits, release dates, and lifecycle
+dates. Reads only that literal payload; never executes JavaScript, scans
+application chunks for model data, or calls the authenticated `/v1/models`
+endpoint. A rendered lifecycle table beside it supplies the recommended
+replacement names. `mistral_catalogue` reuses this capture within one HTTP
+client/run. An absent payload, unreadable identity, lifecycle row without a model
+record, or ambiguous display name is a source error; it cannot overwrite a
+successful baseline.
 
 Price rows join their explicitly linked detail-page slugs to that data and keep
 one record per catalogue entry, with every published API identifier in
@@ -681,14 +712,18 @@ The launch article prints its rate as a label/amount card (`Input (/M tokens)`
 then `$1.36`). The two paragraphs are joined and read as an announcement offer;
 price prose without a rate is not kept as a note.
 
-The price page's own hashed `/inference/pricing/page-*.js` asset publishes its
-controls: standard, batch, priority, and a regional-inference multiplier. Parse
-those declared factors rather than hard-coding them or deriving a promotion from
-two rates. Preserve every mode/scope as a separate offer, applying the same
-five-decimal rounding the UI publishes to billed and list amounts independently.
-Regional inference names a service scope, not a guessed country or region.
-If the control layout changes, fail the price read rather than reporting those
-offers as removed. Standard prices come directly from the rendered table.
+The price page's own UI chunk publishes its controls as a literal map
+(`["batch",{label:…,tooltip:…,multiplier:.5}]`) and states the regional upcharge
+in its switch label (`Regional inference (+10%)`). Discover that chunk by the
+factors it publishes; parse the declared multipliers rather than hard-coding them
+or deriving a promotion from two rates. Preserve every mode/scope as a separate
+offer, applying the same five-decimal rounding the UI publishes to billed and list
+amounts independently. The current page does not restate how the regional
+upcharge composes with priority; retain the previously published additive rule
+(priority = 1.75 + 0.1) and the multiplicative batch rate (0.5 × 1.1). Regional
+inference names a service scope, not a guessed country or region. If the control
+layout changes, fail the price read rather than reporting those offers as removed.
+Standard prices come directly from the rendered table.
 
 The accessibility labels inside `del`/`ins` elements say Original/Sale price;
 they describe terms rather than separate scopes. Normalize those UI prefixes

@@ -320,18 +320,10 @@ class MistralDescriptionSource(DescriptionSource):
         entry = read_catalogue(self.client).for_api(model_id)
         if entry is None or not entry.get("description"):
             return None
-        if set(entry.get("field_errors") or {}) & {
-            "capabilities", "contextLength", "outputTokenLimit", "releaseDate",
-        }:
-            raise SourceError("Mistral's model introduction published unreadable properties")
         capabilities = entry.get("capabilities") or {}
         specifications = {
-            target: entry[key]
-            for key, target in (
-                ("contextLength", "context_window"),
-                ("outputTokenLimit", "output_token_limit"),
-                ("releaseDate", "released_at"),
-            )
+            key: entry[key]
+            for key in ("context_window", "output_token_limit", "released_at")
             if entry.get(key)
         }
         for direction in ("input", "output"):

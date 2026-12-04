@@ -64,7 +64,7 @@ SOURCES = {
 # Network failures on registered sources must remain source_error instead.
 NO_PUBLIC_SCHEDULE = frozenset({"kling"})
 ALIYUN_NOTICE_API = "https://t.aliyun.com/abs/bulletin/bulletinDetail"
-ALIYUN_RETIRED_MODELS_URL = "https://help.aliyun.com/zh/model-studio/rate-limit.md"
+ALIYUN_NOTICE_URL_RE = re.compile(r"https://www\.aliyun\.com/notice/\d+")
 ZHIPU_NOTICE_URLS = (
     SOURCES["zhipu"],
     "https://docs.bigmodel.cn/cn/guide/models/text/glm-z1.md",
@@ -128,46 +128,6 @@ def aliyun_tables(document: str) -> list[tuple[list[str], list[list[str]]]]:
     return headed_document_tables(
         re.sub(r"</p>\s*<p\b[^>]*>", "<br>", document, flags=re.I)
     )
-
-
-def aliyun_retired_events(document: str) -> list[LifecycleEvent]:
-    """Read dated retired-model tabs, never inferring EOS from a zero limit."""
-    retired = re.search(
-        r"(?m)^## 已下线模型\b(?P<body>.*?)(?=^## |\Z)", document, re.S
-    )
-    if not retired:
-        raise SourceError("Aliyun rate-limit document has no retired-model section")
-    found = []
-    for tab in re.finditer(
-        r'<Tab\s+title="(?P<title>[^"]+)"[^>]*>(?P<body>.*?)</Tab>',
-        retired["body"],
-        re.S,
-    ):
-        when = date_value(tab["title"])
-        if not when or "下线" not in tab["title"]:
-            continue
-        for _, rows in aliyun_tables(tab["body"]):
-            header = [clean_text(cell) for cell in rows[0]] if rows else []
-            if "模型名称" not in header:
-                continue
-            column = header.index("模型名称")
-            for row in rows[1:]:
-                if column >= len(row):
-                    raise SourceError("Aliyun retired-model table contains an incomplete row")
-                if clean_text(row[column]) == "模型名称":
-                    continue
-                names = aliyun_model_names(row[column])
-                if not names:
-                    raise SourceError("Aliyun retired-model table contains an unreadable model")
-                for name in names:
-                    found.append(event(
-                        name, ALIYUN_RETIRED_MODELS_URL,
-                        eos_at=when, notice_status="retired",
-                        end_behavior="unavailable", scope="百炼推理",
-                    ))
-    if not found:
-        raise SourceError("Aliyun retired-model tabs published no readable model IDs")
-    return found
 
 
 def aliyun_notice(payload: dict[str, Any], url: str) -> list[LifecycleEvent]:
@@ -279,61 +239,128 @@ def aliyun_notice(payload: dict[str, Any], url: str) -> list[LifecycleEvent]:
     return list({tuple(item.items()): item for item in found}.values())
 
 
-def aliyun_events(client: Any, index: str) -> tuple[list[LifecycleEvent], list[str]]:
-    """Follow the official index independently of the currently priced catalogue.
+def _without_parentheticals(value: str) -> str:
+    """Drop a cell's own notes; the vendor nests full-width parentheses."""
+    kept: list[str] = []
+    depth = 0
+    for char in value:
+        if char in "（(":
+            depth += 1
+        elif char in "）)":
+            if depth:
+                depth -= 1
+        elif depth == 0:
+            kept.append(char)
+    return "".join(kept)
 
-    A batch whose bulletin published its list only as an image is resolved against
-    the dated tabs in the rate-limit document. When those tabs are withdrawn or
-    unreadable, the batch dates stay unresolved and marked instead of discarding
-    every notice the index did publish.
+
+def aliyun_index_models(value: str) -> list[str]:
+    """Read the literal IDs one dated row lists, never its notes or replacements."""
+    text = clean_text(_without_parentheticals(value))
+    names = [
+        part.strip()
+        for part in re.split(r"[、,，]", text)
+        if part.strip() and part.strip() != "-"
+    ]
+    for name in names:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/-]*", name):
+            raise SourceError(
+                "Aliyun retirement table contains an unreadable model: " + name
+            )
+    return list(dict.fromkeys(names))
+
+
+def _aliyun_rows(index: str) -> list[dict[str, Any]]:
+    """Read the two dated model tables the deprecation index publishes."""
+    rows: list[dict[str, Any]] = []
+    for headings, table in aliyun_tables(index):
+        section = next(
+            (
+                heading
+                for heading in headings
+                if heading in ("计划下线模型", "已下线模型")
+            ),
+            None,
+        )
+        if section is None or not table:
+            continue
+        headers = [clean_text(cell) for cell in table[0]]
+        try:
+            date_column = headers.index("日期")
+            model_column = headers.index("模型 ID")
+            notice_column = headers.index("公告")
+        except ValueError:
+            continue
+        for row in table[1:]:
+            if max(date_column, model_column, notice_column) >= len(row):
+                raise SourceError("Aliyun retirement table contains an incomplete row")
+            when = date_value(clean_text(row[date_column]), utc_offset="+08:00")
+            if when is None:
+                raise SourceError("Aliyun retirement table contains an unreadable date")
+            rows.append(
+                {
+                    "when": when,
+                    "names": aliyun_index_models(row[model_column]),
+                    "urls": ALIYUN_NOTICE_URL_RE.findall(row[notice_column]),
+                    "section": section,
+                }
+            )
+    if not rows:
+        raise SourceError("Aliyun deprecation document has no readable retirement table")
+    return rows
+
+
+def aliyun_events(client: Any, index: str) -> tuple[list[LifecycleEvent], list[str]]:
+    """Read the dated index tables, enriching them with each linked bulletin.
+
+    The index now publishes the date, literal model IDs, and notice link for every
+    retired and scheduled batch. A bulletin adds its announcement date, precise
+    time, and manual replacement; an unreadable bulletin leaves those fields
+    empty while the index's own facts stay readable.
     """
     if "下线模型列表" not in index:
         raise SourceError("Aliyun deprecation document has no withdrawal index")
-    found = []
-    image_dates: set[str] = set()
-    seen: set[str] = set()
-    for section in re.split(r"(?m)(?=^### )", index):
-        heading = next(iter(section.splitlines()), "")
-        when = date_value(heading)
-        if not when or "下线" not in heading:
-            continue
-        for url in re.findall(r"https://www\.aliyun\.com/notice/\d+", section):
-            if url in seen:
-                continue
-            seen.add(url)
-            api = f"{ALIYUN_NOTICE_API}?language=zh&website=cn&id={url.rsplit('/', 1)[-1]}"
-            try:
-                payload = json.loads(client.get_text(api))
-            except ValueError as exc:
-                raise SourceError(f"Aliyun bulletin returned invalid JSON; source: {url}") from exc
-            notices = aliyun_notice(payload, url)
-            if notices:
-                found.extend(notices)
-            else:
-                image_dates.add(when)
-    image_only_dates: list[str] = []
-    if image_dates:
+    rows = _aliyun_rows(index)
+    bulletins: dict[str, LifecycleEvent] = {}
+    for url in dict.fromkeys(url for row in rows for url in row["urls"]):
+        identifier = url.rsplit("/", 1)[-1]
+        api = f"{ALIYUN_NOTICE_API}?language=zh&website=cn&id={identifier}"
         try:
-            history = aliyun_retired_events(client.get_text(ALIYUN_RETIRED_MODELS_URL))
-        except SourceError:
-            # The page stopped publishing the dated tables (or its request failed).
-            # The batches stay marked as image-only rather than failing the read.
-            image_only_dates = sorted(image_dates)
-        else:
-            missing = image_dates - {item["eos_at"] for item in history}
-            if missing:
-                raise SourceError(
-                    "Aliyun image-only notices have no dated model-list equivalent: "
-                    + ", ".join(sorted(missing))
+            payload = json.loads(client.get_text(api))
+            notices = aliyun_notice(payload, url)
+        except (ValueError, SourceError):
+            # The index already publishes this batch's IDs and date.
+            continue
+        for item in notices:
+            bulletins.setdefault(item["model_id"], item)
+    found: list[LifecycleEvent] = []
+    image_only: list[str] = []
+    for row in rows:
+        if not row["names"]:
+            image_only.append(row["when"].split("T", 1)[0])
+            continue
+        status = "retired" if row["section"] == "已下线模型" else "scheduled"
+        source_url = row["urls"][0] if row["urls"] else SOURCES["aliyun"]
+        for name in row["names"]:
+            bulletin = bulletins.get(name)
+            if bulletin is None:
+                found.append(
+                    event(
+                        name, source_url, eos_at=row["when"],
+                        notice_status=status, end_behavior="unavailable",
+                        scope="百炼推理",
+                    )
                 )
-            found.extend(item for item in history if item["eos_at"] in image_dates)
-    # Later bulletins may revise the same literal ID even within one index batch.
-    return (
-        sorted(found, key=lambda item: item.get("announced_at") or "", reverse=True),
-        image_only_dates,
-    )
-
-
+                continue
+            item = dict(bulletin)
+            item["eos_at"] = row["when"]
+            item["source_url"] = bulletin.get("source_url") or source_url
+            item["notice_status"] = bulletin.get("notice_status") or status
+            found.append(item)
+    deduped: dict[tuple[str, str], LifecycleEvent] = {}
+    for item in found:
+        deduped.setdefault((item["scope"], item["model_id"]), item)
+    return list(deduped.values()), sorted(set(image_only))
 def volcengine_events(document: str) -> list[LifecycleEvent]:
     """Pair each official batch's timeline with its following model table."""
     tables = [rows for _, rows in headed_document_tables(document)]
@@ -1274,18 +1301,13 @@ def deepseek_events(entries: list[UpdateEntry]) -> list[LifecycleEvent]:
 def mistral_events(client: Any) -> list[LifecycleEvent]:
     """Read per-model dates, while the policy alone defines old-ID behavior."""
     policy = client.get_text(MISTRAL_LIFECYCLE_URL)
-    if not re.search(r"retired[^.]*requests[^.]*404", clean_text(policy), re.I):
+    if not re.search(
+        r"retired[^.]*requests[^.]*(?:400\s*invalid_model|404)",
+        clean_text(policy),
+        re.I,
+    ):
         raise SourceError("Mistral lifecycle policy did not establish retired API behavior")
     catalogue = read_catalogue(client)
-    if not catalogue.retirement_ids:
-        raise SourceError("Mistral's retirement schedule published no readable API identifiers")
-    all_ids = {
-        normalize_model(name)
-        for entry in catalogue.entries
-        for name in entry["identifiers"]["apiNames"]
-    }
-    if catalogue.retirement_ids - all_ids:
-        raise SourceError("Mistral's retirement schedule and model data have inconsistent API identifiers")
     current_ids = {
         normalize_model(name)
         for entry in catalogue.current_entries()
@@ -1293,23 +1315,15 @@ def mistral_events(client: Any) -> list[LifecycleEvent]:
     }
     found = []
     for entry in catalogue.entries:
-        if entry.get("status") not in ("Deprecated", "Retired"):
+        if entry["status"] not in ("Deprecated", "Retired"):
             continue
-        notice_ids = [
-            name for name in entry["identifiers"]["apiNames"]
-            if normalize_model(name) in catalogue.retirement_ids
-        ]
+        notice_ids = entry.get("notice_ids") or []
         if not notice_ids:
             continue
-        if "metadata" in (entry.get("field_errors") or {}):
-            raise SourceError("Mistral retirement metadata could not be decoded: " + entry["name"])
-        metadata = entry.get("metadata") or {}
-        dates: dict[str, str | None] = {}
-        for key, field in (("deprecationDate", "announced_at"), ("retirementDate", "eos_at")):
-            value = metadata.get(key)
-            dates[field] = date_value(value) if isinstance(value, str) else None
-            if value and dates[field] is None:
-                raise SourceError("Mistral model published an unreadable lifecycle date: " + entry["name"])
+        dates = {
+            "announced_at": entry.get("deprecated_at"),
+            "eos_at": entry.get("retired_at"),
+        }
         for model_id in notice_ids:
             # The same public alias can now point at a current generation. An
             # older revision's dates do not retire that currently assigned ID.
@@ -1317,13 +1331,12 @@ def mistral_events(client: Any) -> list[LifecycleEvent]:
                 continue
             found.append(event(
                 model_id, model_url(entry), **dates,
-                replacement=metadata.get("replacement") or None,
+                replacement=entry.get("replacement"),
                 end_behavior="unavailable",
                 notice_status="retired" if entry["status"] == "Retired" else "scheduled",
                 scope="Mistral Serverless API",
             ))
     return found
-
 
 PARSERS: dict[str, Callable[[str], list[LifecycleEvent]]] = {
     "volcengine": volcengine_events,

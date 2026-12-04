@@ -73,4 +73,4 @@ Deprecation is announced as soon as a replacement model is available. The replac
 | General Availability | 6 months |
 | Third-party models | 1 month |
 
-During the deprecation period, the model remains accessible. Once retired, requests to its identifiers fail with a `404` error.
+During the deprecation period, the model remains accessible. Once retired, requests to its identifiers either fail with a `400 invalid_model` error or go to its replacement model, listed as the Alternative in the Deprecated & retired models table on the Models page.

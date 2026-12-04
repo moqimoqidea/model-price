@@ -1,22 +1,23 @@
-"""Read Mistral's public documentation data without executing its JavaScript.
+"""Read Mistral's public model catalogue from its page-owned data.
 
-The rendered catalogue omits API aliases and some lifecycle fields. Its own
-versioned model-data bundle publishes those fields alongside the English prose;
-all consumers share that capture instead of fetching one detail page per model.
+The documentation site renders its model table on the server and embeds its own
+model records in the Next.js flight payload. Those records carry the API
+identifiers, status, capabilities, and lifecycle dates that the rendered
+table omits or abbreviates. This module reads that literal data without executing
+JavaScript and joins it to the rendered lifecycle table for replacement names.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from html.parser import HTMLParser
 from typing import Any, Callable
 from urllib.parse import urljoin, urlsplit
 
 from .errors import SourceError
-from .literals import literal_at
 from .models import normalize_model
-from .parsing import headed_document_tables
-from .privacy import safe_diagnostic
+from .parsing import date_value
 from .text import clean_text
 
 MISTRAL_MODELS_URL = "https://docs.mistral.ai/models"
@@ -24,103 +25,200 @@ MISTRAL_PRICING_URL = "https://docs.mistral.ai/inference/pricing"
 MISTRAL_LIFECYCLE_URL = "https://docs.mistral.ai/inference/model-lifecycle"
 MISTRAL_NEWS_URL = "https://mistral.ai/news/"
 
-# Older deployments name the model-data and pricing-control chunks this way.
-# They are tried first, and `discover_bundle` finds the owner's bundle by what it
-# publishes when a deployment stops naming chunks after their build hash.
-MODEL_BUNDLE_PATH = re.compile(r"/_next/static/chunks/2894-[^/?]+\.js(?:\?[^\"]*)?")
-PRICING_BUNDLE_PATH = re.compile(
-    r"/_next/static/chunks/app/[^\"]*/inference/pricing/"
-    r"page-[^\"]+\.js(?:\?[^\"]*)?"
+FLIGHT_PUSH_RE = re.compile(
+    r'self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)', re.S
 )
-STRING_LITERAL = r'"(?:\\.|[^"\\])*"'
-MODEL_START = re.compile(r"\{\s*name\s*:\s*(" + STRING_LITERAL + r"),\s*describe\s*:")
-PROPERTY_TOKEN = re.compile(STRING_LITERAL + r"|[{}\[\]()]|[A-Za-z_$][\w$]*")
-MODEL_FIELDS = (
-    "slug", "releaseDate", "status", "tags",
-    "contextLength", "outputTokenLimit", "identifiers", "capabilities", "metadata",
+# The model record's identifying prefix. A few family cards publish no version,
+# so its absence is part of the shape rather than a reason to skip the record.
+MODEL_PREFIX_RE = re.compile(
+    r'\{"id":\d+,"slug":"(?P<slug>[^"]+)",'
+    r'"version":(?:"(?:[^"\\]|\\.)*"|null),'
+    r'"status":"(?P<status>[^"]+)"'
 )
-IDENTITY_FIELDS = frozenset({"slug", "status", "identifiers", "tags"})
+MODEL_STATUSES = {
+    "ga": "GA",
+    "publicPreview": "PublicPreview",
+    "labs": "Labs",
+    "deprecated": "Deprecated",
+    "retired": "Retired",
+}
+CURRENT_STATUSES = frozenset({"GA", "PublicPreview", "Labs"})
 
 
-def model_entries(bundle: str) -> list[dict[str, Any]]:
-    """Read declared model properties, including generations unknown to the code."""
-    starts = list(MODEL_START.finditer(bundle))
-    entries = []
-    for index, start in enumerate(starts):
-        end = starts[index + 1].start() if index + 1 < len(starts) else len(bundle)
-        body = bundle[start.start():end]
-        entry: dict[str, Any] = {"name": literal_at(start[1])}
-        stack: list[str] = []
-        for token in PROPERTY_TOKEN.finditer(body):
-            value = token.group()
-            if value.startswith('"'):
-                continue
-            if value in ("{", "[", "("):
-                stack.append(value)
-            elif value in ("}", "]", ")"):
-                if not stack:
-                    raise SourceError("Mistral model data has unbalanced properties")
-                stack.pop()
-                if not stack:
-                    break
-            elif stack == ["{"] and value in MODEL_FIELDS:
-                colon = re.match(r"\s*:\s*", body[token.end():])
-                if colon:
-                    try:
-                        entry[value] = literal_at(body, token.end() + colon.end())
-                    except SourceError as exc:
-                        if value in IDENTITY_FIELDS:
-                            raise
-                        # An unreadable introduction or notice property must
-                        # not suppress independently readable price identities.
-                        entry.setdefault("field_errors", {})[value] = safe_diagnostic(exc)
-        description = re.search(
-            r"\bdescription:\w+\.text\(\s*(" + STRING_LITERAL + ")", body
+def flight_payload(document: str) -> str:
+    """Decode the page's own streamed records without executing its scripts."""
+    parts = FLIGHT_PUSH_RE.findall(document)
+    if not parts:
+        raise SourceError("Mistral model page published no readable model data")
+    try:
+        return "".join(json.loads(part) for part in parts)
+    except ValueError as exc:
+        raise SourceError("Mistral model data could not be decoded") from exc
+
+
+def _string(segment: str, key: str) -> str | None:
+    match = re.search(
+        r'"' + re.escape(key) + r'":"((?:\\.|[^"\\])*)"', segment
+    )
+    if not match:
+        return None
+    try:
+        return json.loads('"' + match.group(1) + '"')
+    except ValueError as exc:
+        raise SourceError(f"Mistral model data published an unreadable {key}") from exc
+
+
+def _string_array(segment: str, key: str) -> list[str]:
+    match = re.search(r'"' + re.escape(key) + r'":\[([^\]]*)\]', segment)
+    if not match:
+        return []
+    try:
+        values = json.loads("[" + match.group(1) + "]")
+    except ValueError as exc:
+        raise SourceError(f"Mistral model data published an unreadable {key}") from exc
+    if not isinstance(values, list):
+        raise SourceError(f"Mistral model data published an unreadable {key}")
+    values = [item for item in values if item is not None]
+    if any(not isinstance(item, str) for item in values):
+        raise SourceError(f"Mistral model data published an unreadable {key}")
+    return values
+
+
+def _optional_array(segment: str, key: str) -> list[str]:
+    """An unreadable introduction property must not suppress price identity."""
+    try:
+        return _string_array(segment, key)
+    except SourceError:
+        return []
+
+
+def _number(segment: str, key: str) -> int | None:
+    match = re.search(r'"' + re.escape(key) + r'":(\d+)', segment)
+    return int(match.group(1)) if match else None
+
+
+def _date(segment: str, key: str) -> str | None:
+    value = _string(segment, key)
+    return date_value(value) if value else None
+
+
+def model_entries(document: str) -> list[dict[str, Any]]:
+    """Read each published model record, merging the copies a page repeats."""
+    payload = flight_payload(document)
+    matches = list(MODEL_PREFIX_RE.finditer(payload))
+    if not matches:
+        raise SourceError("Mistral model page published no readable model records")
+    found: dict[str, dict[str, Any]] = {}
+    for index, match in enumerate(matches):
+        end = (
+            matches[index + 1].start()
+            if index + 1 < len(matches)
+            else min(len(payload), match.start() + 12000)
         )
-        if description:
-            entry["description"] = literal_at(description[1])
-        aliases = (entry.get("identifiers") or {}).get("apiNames")
-        if (
-            not isinstance(entry.get("slug"), str)
-            or not isinstance(entry.get("status"), str)
-            or not isinstance(aliases, list)
+        segment = payload[match.start():end]
+        slug = match.group("slug")
+        entry = {
+            "slug": slug,
+            "status": MODEL_STATUSES.get(match.group("status"), match.group("status")),
+            "name": _string(segment, "name"),
+            "description": _string(segment, "description"),
+            "identifiers": {"apiNames": _string_array(segment, "modelIds")},
+            "tags": _optional_array(segment, "tags"),
+            "capabilities": {
+                "features": _optional_array(segment, "features"),
+                "input": _optional_array(segment, "inputs"),
+                "output": _optional_array(segment, "outputs"),
+            },
+            "context_window": _number(segment, "contextWindow"),
+            "output_token_limit": _number(segment, "maxOutputTokens"),
+            "released_at": _date(segment, "releasedAt"),
+            "deprecated_at": _date(segment, "deprecatedAt"),
+            "retired_at": _date(segment, "retiredAt"),
+            "replacement": None,
+            "notice_ids": [],
+        }
+        if not entry["name"]:
+            continue
+        previous = found.get(slug)
+        if previous is None:
+            found[slug] = entry
+            continue
+        for key, value in entry.items():
+            if not previous.get(key) and value:
+                previous[key] = value
+    if not found:
+        raise SourceError("Mistral model page published no readable model records")
+    return [found[slug] for slug in found]
+
+
+def _lifecycle_table(document: str) -> str:
+    for table in re.findall(r"<table\b.*?</table>", document, re.S):
+        if all(
+            marker in table
+            for marker in (">Deprecation<", ">Retirement<", ">API<")
         ):
-            raise SourceError("Mistral model data omitted its documented identity")
-        if any(not isinstance(name, str) or not name for name in aliases):
-            raise SourceError("Mistral model data published an unreadable API identifier")
-        entries.append(entry)
-    if not entries:
-        raise SourceError("Mistral documentation published no readable model data")
-    return entries
+            return table
+    raise SourceError("Mistral model page has no readable lifecycle table")
 
 
-class ModelLinks(HTMLParser):
-    """Keep only explicitly linked model slugs and script assets on the docs host."""
+def _date_cell(value: str, label: str) -> str | None:
+    text = clean_text(value)
+    if text in ("", "-"):
+        return None
+    found = date_value(text)
+    if found is None:
+        raise SourceError(f"Mistral model published an unreadable {label} date")
+    return found
+
+
+def lifecycle_rows(document: str) -> dict[str, dict[str, Any]]:
+    """Read the rendered retirement schedule, keyed by model slug."""
+    rows: dict[str, dict[str, Any]] = {}
+    table = _lifecycle_table(document)
+    for row in re.findall(r"<tr\b.*?</tr>", table, re.S)[1:]:
+        cells = re.findall(r"<td\b.*?</td>", row, re.S)
+        if len(cells) != 6:
+            continue
+        slug = re.search(r'href="/models/([^"]+)"', cells[0])
+        if not slug:
+            continue
+        api_ids = [
+            clean_text(value)
+            for value in re.findall(
+                r'data-code-inline="true"[^>]*>\s*<span class="truncate">([^<]+)</span>',
+                cells[2],
+                re.S,
+            )
+        ]
+        alternative = clean_text(cells[5])
+        rows[slug[1]] = {
+            "name": clean_text(cells[0]),
+            "api_ids": [value for value in api_ids if value and value != "-"],
+            "deprecated_at": _date_cell(cells[3], "deprecation"),
+            "retired_at": _date_cell(cells[4], "retirement"),
+            "replacement": None if alternative in ("", "-") else alternative,
+        }
+    if not rows:
+        raise SourceError("Mistral model page published no readable lifecycle rows")
+    return rows
+
+
+class ScriptLinks(HTMLParser):
+    """Keep only script assets the docs page itself loads from its own host."""
 
     def __init__(self, document: str) -> None:
         super().__init__()
-        self.slugs: set[str] = set()
         self.scripts: list[str] = []
         self.feed(document)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        attributes = dict(attrs)
-        raw = attributes.get("src" if tag == "script" else "href") or ""
+        if tag != "script":
+            return
+        raw = dict(attrs).get("src") or ""
         url = urljoin(MISTRAL_MODELS_URL, raw)
         parts = urlsplit(url)
-        if parts.scheme != "https" or parts.netloc != "docs.mistral.ai":
-            return
-        if tag == "script" and attributes.get("src"):
+        if parts.scheme == "https" and parts.netloc == "docs.mistral.ai" and raw:
             self.scripts.append(url)
-        elif tag == "a" and re.fullmatch(r"/models/[^/]+", parts.path):
-            self.slugs.add(parts.path.rsplit("/", 1)[-1])
-
-
-def script_url(document: str, pattern: re.Pattern[str]) -> str:
-    matches = [url for url in ModelLinks(document).scripts if pattern.search(url)]
-    if len(matches) != 1:
-        raise SourceError("Mistral documentation's public data bundle was not found")
-    return matches[0]
 
 
 def discover_bundle(
@@ -131,7 +229,7 @@ def discover_bundle(
 ) -> tuple[str, str]:
     """Find the page's own data bundle by what it publishes, not by its name.
 
-    The docs site now names chunks by content hash, so a pinned build name stops
+    The docs site names chunks by content hash, so a pinned build name stops
     matching after any deployment. The page still lists the scripts it loads;
     the first one whose text the caller's own reader can use is the bundle that
     owns this data.
@@ -140,7 +238,7 @@ def discover_bundle(
     if cache is None:
         cache = {}
         setattr(client, "_mistral_script_cache", cache)
-    for url in dict.fromkeys(ModelLinks(document).scripts):
+    for url in dict.fromkeys(ScriptLinks(document).scripts):
         text = cache.get(url)
         if text is None:
             try:
@@ -153,76 +251,48 @@ def discover_bundle(
     raise SourceError(message)
 
 
-def publishes_model_data(text: str) -> bool:
-    """Whether a script carries the documented model inventory."""
-    try:
-        return bool(model_entries(text))
-    except SourceError:
-        return False
-
-
-def retirement_api_ids(document: str) -> set[str]:
-    """Read the schedule's API column, including its separate header/body tables."""
-    found: set[str] = set()
-    model_column: int | None = None
-    section: tuple[str, ...] = ()
-    for headings, rows in headed_document_tables(document):
-        if not rows or not re.search(r"deprecated|retired", " ".join(headings), re.I):
-            continue
-        headers = [clean_text(cell).lower() for cell in rows[0]]
-        is_header = "api" in headers and "model" in headers
-        if is_header:
-            model_column = headers.index("api")
-            section = tuple(headings)
-        elif section != tuple(headings):
-            model_column = None
-        if model_column is None:
-            continue
-        for row in rows[1:] if is_header else rows:
-            if len(row) > model_column and (value := clean_text(row[model_column])):
-                found.add(normalize_model(value))
-    return found
-
-
 class MistralCatalogue:
     """Carry one verified model inventory across price, notice, and prose readers."""
 
     def __init__(self, client: Any) -> None:
         document = client.get_text(MISTRAL_MODELS_URL)
-        try:
-            self.bundle_url = script_url(document, MODEL_BUNDLE_PATH)
-        except SourceError:
-            self.bundle_url, bundle = discover_bundle(
-                client,
-                document,
-                publishes_model_data,
-                "Mistral documentation's public data bundle was not found",
-            )
-            self.entries = model_entries(bundle)
-        else:
-            self.entries = model_entries(client.get_text(self.bundle_url))
-        self.slugs = ModelLinks(document).slugs
-        self.retirement_ids = retirement_api_ids(document)
-        if not self.slugs:
-            raise SourceError("Mistral's model index published no model links")
-
-    def linked_entries(self, document: str) -> list[dict[str, Any]]:
-        slugs = ModelLinks(document).slugs
-        indexed = {entry["slug"]: entry for entry in self.entries}
-        missing = slugs - indexed.keys()
+        entries = model_entries(document)
+        lifecycle = lifecycle_rows(document)
+        by_slug = {entry["slug"]: entry for entry in entries}
+        missing = set(lifecycle) - set(by_slug)
         if missing:
             raise SourceError(
-                "Mistral's model links are absent from its data: "
+                "Mistral's lifecycle table names models absent from its data: "
                 + ", ".join(sorted(missing))
             )
-        return [entry for entry in self.entries if entry["slug"] in slugs]
+        for slug, row in lifecycle.items():
+            entry = by_slug[slug]
+            entry["deprecated_at"] = entry["deprecated_at"] or row["deprecated_at"]
+            entry["retired_at"] = entry["retired_at"] or row["retired_at"]
+            entry["replacement"] = row["replacement"]
+            entry["notice_ids"] = row["api_ids"] or list(
+                entry["identifiers"]["apiNames"]
+            )
+        self.entries = entries
+        self.by_slug = by_slug
+        self._by_name: dict[str, dict[str, Any]] = {}
+        for entry in entries:
+            name = normalize_model(entry["name"])
+            if not name:
+                continue
+            prior = self._by_name.get(name)
+            if prior is not None and prior["slug"] != entry["slug"]:
+                raise SourceError(
+                    "Mistral's model data publishes ambiguous names: "
+                    + entry["name"]
+                )
+            self._by_name[name] = entry
+        if not any(entry["identifiers"]["apiNames"] for entry in entries):
+            raise SourceError("Mistral model data published no readable API identifiers")
 
     def current_entries(self) -> list[dict[str, Any]]:
         return [
-            entry
-            for entry in self.entries
-            if entry["slug"] in self.slugs
-            and entry.get("status") not in ("Deprecated", "Retired")
+            entry for entry in self.entries if entry["status"] in CURRENT_STATUSES
         ]
 
     def for_api(self, model_id: str) -> dict[str, Any] | None:
@@ -235,8 +305,7 @@ class MistralCatalogue:
             }
         ]
         current = [
-            entry for entry in matches
-            if entry.get("status") not in ("Deprecated", "Retired")
+            entry for entry in matches if entry["status"] in CURRENT_STATUSES
         ]
         candidates = current or matches
         if len(candidates) > 1:
@@ -245,6 +314,9 @@ class MistralCatalogue:
                 + model_id
             )
         return candidates[0] if candidates else None
+
+    def entry_for_name(self, display_name: str) -> dict[str, Any] | None:
+        return self._by_name.get(normalize_model(model_label(display_name)))
 
 
 def read_catalogue(client: Any) -> MistralCatalogue:

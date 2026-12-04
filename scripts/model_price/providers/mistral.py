@@ -16,29 +16,29 @@ from ..errors import SourceError
 from ..mistral_catalogue import (
     MISTRAL_MODELS_URL,
     MISTRAL_PRICING_URL,
-    PRICING_BUNDLE_PATH,
-    STRING_LITERAL,
     discover_bundle,
-    literal_at,
     model_label,
     read_catalogue,
-    script_url,
 )
 from ..models import model_matches, normalize_model
 from ..parsing import CellRate
 from ..pricing import is_free_amount, is_free_statement
 from .base import TabularPricingAdapter
 
+# The pricing view publishes its mode map as a literal list, e.g.
+# ["batch",{label:"Batch",tooltip:"…",multiplier:.5}].
 MODE_FACTOR_RE = re.compile(
-    r"\{value:(" + STRING_LITERAL + r"),label:.*?factor:(\d*\.?\d+)(?=[,}])",
-    re.S,
+    r'\[\s*"(?P<mode>\w+)"\s*,\s*\{\s*label:"[^"]*"\s*,\s*'
+    r'tooltip:"[^"]*"\s*,\s*multiplier:\s*(?P<factor>\d*\.?\d+)'
 )
-REGIONAL_FACTOR_RE = re.compile(r"\*\(\w+\?(\d*\.?\d+):1\)")
-# The current controls state the regional multiplier as a constant first, then
-# compose it per mode; one mode gets the regional delta added rather than
-# multiplied, and that branch publishes both the mode and its base factor.
-REGIONAL_CONSTANT_RE = re.compile(r"let\s+\w+\s*=\s*\w+\s*\?\s*(\d*\.?\d+)\s*:\s*1\b")
-ADDITIVE_MODE_RE = re.compile(r'"(\w+)"\s*===\s*\w+\s*\?\s*(\d*\.?\d+)\s*\+\s*\(\w+\s*-\s*1\)')
+# The page states the regional upcharge in its own switch label.
+REGIONAL_PERCENT_RE = re.compile(
+    r"Regional inference\s*\(\+(?P<percent>\d+(?:\.\d+)?)%\)"
+)
+# Priority is a premium over list pricing. The page composes that premium with
+# the regional upcharge additively (1.75 + 0.1), as its previous billing control
+# did; batch composes multiplicatively (0.5 × 1.1).
+ADDITIVE_MODE = "priority"
 PRICE_ANNOTATION_RE = re.compile(r"(?:Original|Sale) price:\s*", re.I)
 # The page also sells voice agents by the minute. Those rows name that product's
 # usage tiers ("Larger models") rather than API model IDs, so the section never
@@ -49,25 +49,25 @@ NON_MODEL_SECTIONS = frozenset({"voice agents"})
 def pricing_factors(bundle: str) -> tuple[list[tuple[str, Decimal]], Decimal]:
     """Read only multipliers actually published by the page's pricing controls."""
     modes = [
-        (literal_at(match[1]), Decimal(match[2]))
+        (match["mode"], Decimal(match["factor"]))
         for match in MODE_FACTOR_RE.finditer(bundle)
     ]
-    region = REGIONAL_FACTOR_RE.search(bundle) or REGIONAL_CONSTANT_RE.search(bundle)
-    if dict(modes).get("standard") != 1 or not region:
+    region = REGIONAL_PERCENT_RE.search(bundle)
+    if dict(modes).get("standard") != 1 or region is None:
         raise SourceError("Mistral pricing controls published no readable billing factors")
     if (
         len({name for name, _ in modes}) != len(modes)
         or any(factor <= 0 for _, factor in modes)
     ):
         raise SourceError("Mistral pricing controls published inconsistent billing factors")
-    return modes, Decimal(region[1])
+    return modes, 1 + Decimal(region["percent"]) / 100
 
 
-def additive_modes(bundle: str) -> dict[str, Decimal]:
-    """Modes the page composes with the regional delta added, not multiplied."""
-    return {
-        mode: Decimal(base) for mode, base in ADDITIVE_MODE_RE.findall(bundle)
-    }
+def additive_modes(
+    modes: list[tuple[str, Decimal]]
+) -> dict[str, Decimal]:
+    """Modes the page bills as a premium over list price, not a multiplier of it."""
+    return {mode: factor for mode, factor in modes if mode == ADDITIVE_MODE}
 
 
 def combined_factor(
@@ -116,7 +116,6 @@ class MistralAdapter(TabularPricingAdapter):
 
     def __init__(self, client: HttpClient) -> None:
         super().__init__(client)
-        self._price_models: dict[str, dict[str, Any]] | None = None
         self._factors: tuple[list[tuple[str, Decimal]], Decimal] | None = None
         self._additive_modes: dict[str, Decimal] = {}
 
@@ -127,16 +126,7 @@ class MistralAdapter(TabularPricingAdapter):
         )
 
     def model_variants(self, display_name: str, note: str = "") -> list[str]:
-        key = normalize_model(model_label(display_name))
-        if self._price_models is None:
-            entries = read_catalogue(self.client).linked_entries(self.document_text())
-            self._price_models = {}
-            for entry in entries:
-                label = normalize_model(entry["name"])
-                if label in self._price_models:
-                    raise SourceError("Mistral price page linked ambiguous model names")
-                self._price_models[label] = entry
-        entry = self._price_models.get(key)
+        entry = read_catalogue(self.client).entry_for_name(model_label(display_name))
         if entry is None:
             raise SourceError(
                 "Mistral price row has no unique documented API identity: "
@@ -199,20 +189,15 @@ class MistralAdapter(TabularPricingAdapter):
 
     def _published_factors(self) -> tuple[list[tuple[str, Decimal]], Decimal]:
         """Read the page's billing controls from whichever script publishes them."""
-        document = self.document_text()
-        try:
-            controls_url = script_url(document, PRICING_BUNDLE_PATH)
-        except SourceError:
-            _, bundle = discover_bundle(
-                self.client,
-                document,
-                _publishes_pricing_factors,
-                "Mistral documentation's public data bundle was not found",
-            )
-        else:
-            bundle = self.document(controls_url)
-        self._additive_modes = additive_modes(bundle)
-        return pricing_factors(bundle)
+        _, bundle = discover_bundle(
+            self.client,
+            self.document_text(),
+            _publishes_pricing_factors,
+            "Mistral documentation's pricing controls were not found",
+        )
+        modes, regional = pricing_factors(bundle)
+        self._additive_modes = additive_modes(modes)
+        return modes, regional
 
     def _record_for(self, rows: list[dict[str, Any]]) -> dict[str, Any]:
         record = super()._record_for(rows)
@@ -220,7 +205,9 @@ class MistralAdapter(TabularPricingAdapter):
         if entry is None:
             raise SourceError("Mistral price identity is absent from the official model data")
         record["display_name"] = entry["name"]
-        record["model_aliases"] = list(entry["identifiers"]["apiNames"])
+        record["model_aliases"] = list(
+            dict.fromkeys(entry["identifiers"]["apiNames"])
+        )
         if "third-party" in (entry.get("tags") or []):
             record["delivery_mode"] = "third_party_hosted"
         if not record["offers"]:

@@ -31,16 +31,13 @@ from model_price.errors import SourceError
 from model_price.lifecycle import retired_model_ids
 from model_price.lifecycle_sources import read_events
 from model_price.messages import comparison_message, scan_message
+from model_price.literals import literal_at
 from model_price.mistral_catalogue import (
     MISTRAL_LIFECYCLE_URL,
     MISTRAL_MODELS_URL,
     MISTRAL_NEWS_URL,
     MISTRAL_PRICING_URL,
-    MODEL_BUNDLE_PATH,
-    PRICING_BUNDLE_PATH,
-    literal_at,
     model_entries,
-    script_url,
 )
 from model_price.pricing import unit_code
 from model_price.providers import ALL_PROVIDERS, OVERSEAS_PROVIDERS
@@ -69,10 +66,8 @@ def fixture(name: str) -> str:
 
 MODELS = fixture("models.html")
 PRICES = fixture("pricing.html")
-MODEL_DATA = fixture("model-data.js")
 CONTROLS = fixture("pricing-controls.js")
-MODEL_DATA_URL = script_url(MODELS, MODEL_BUNDLE_PATH)
-CONTROLS_URL = script_url(PRICES, PRICING_BUNDLE_PATH)
+CONTROLS_URL = "https://docs.mistral.ai/_next/static/chunks/pricing-controls.js"
 LARGE_4_NEWS_URL = f"{MISTRAL_NEWS_URL}mistral-large-4/"
 NOW = "2026-10-07T12:00:00+08:00"
 
@@ -84,7 +79,6 @@ class DocumentClient:
         self.responses: dict[str, str | Exception] = {
             MISTRAL_MODELS_URL: MODELS,
             MISTRAL_PRICING_URL: PRICES,
-            MODEL_DATA_URL: MODEL_DATA,
             CONTROLS_URL: CONTROLS,
             MISTRAL_LIFECYCLE_URL: fixture("lifecycle.md"),
             MISTRAL_NEWS_URL: fixture("news.html"),
@@ -99,6 +93,52 @@ class DocumentClient:
         if isinstance(response, Exception):
             raise response
         return response
+
+
+def model_page(records: list[dict[str, Any]], rows: list[dict[str, Any]] | None = None) -> str:
+    """Build a reduced models page in the current server-rendered shape."""
+    payload = "\n12:[" + json.dumps(
+        records, ensure_ascii=False, separators=(",", ":")
+    ) + "]\n"
+    table_rows = ""
+    for row in rows or records:
+        chips = "".join(
+            f'<span data-code-inline="true"><span class="truncate">{name}</span></span>'
+            for name in row.get("modelIds") or []
+        )
+        table_rows += (
+            f'<tr><td><a href="/models/{row["slug"]}">{row["name"]}</a></td>'
+            f'<td>-</td><td>{chips}</td><td>-</td><td>-</td><td>-</td></tr>'
+        )
+    table = (
+        "<table><thead><tr><th>Model</th><th>Version</th><th>API</th>"
+        "<th>Deprecation</th><th>Retirement</th><th>Alternative</th></tr></thead>"
+        f"<tbody>{table_rows}</tbody></table>"
+    )
+    return (
+        "<html><script>self.__next_f.push([1,"
+        + json.dumps(payload, ensure_ascii=False)
+        + "])</script>"
+        + table
+        + "</html>"
+    )
+
+
+def one_model_pricing(
+    name: str,
+    slug: str,
+    input_amount: str = "$0.68",
+    cached_amount: str = "$0.07",
+    output_amount: str = "$2.09",
+) -> str:
+    return (
+        '<html><script src="/_next/static/chunks/pricing-controls.js"></script>'
+        "<table><thead><tr><th>Model</th><th>Input</th>"
+        "<th>Cached input</th><th>Output</th></tr></thead><tbody>"
+        f'<tr><td><a href="/models/{slug}">{name}</a></td>'
+        f"<td>{input_amount}</td><td>{cached_amount}</td><td>{output_amount}</td>"
+        "</tr></tbody></table></html>"
+    )
 
 
 def offer(record: dict[str, Any], mode: str = "standard", scope: str = "default") -> dict[str, Any]:
@@ -125,37 +165,29 @@ class MistralPricingTests(unittest.TestCase):
         self.assertEqual(len(records), 18)
         self.assertEqual(len(models), 37)
         self.assertEqual(adapter.list_models("ministral-14b"), ["ministral-14b-2512", "ministral-14b-latest"])
-        self.assertEqual(set(client.requests), {MISTRAL_PRICING_URL, MISTRAL_MODELS_URL, MODEL_DATA_URL, CONTROLS_URL})
-        self.assertEqual(len(client.requests), 4)
+        self.assertEqual(
+            set(client.requests),
+            {MISTRAL_PRICING_URL, MISTRAL_MODELS_URL, CONTROLS_URL},
+        )
+        self.assertEqual(len(client.requests), 3)
 
-    def test_a_hash_named_bundle_is_found_by_the_model_data_it_publishes(self) -> None:
-        hashed = "https://docs.mistral.ai/_next/static/chunks/1yj32-1ejttyn.js"
-        page = MODELS.replace(MODEL_DATA_URL, hashed)
+    def test_model_records_come_from_the_page_itself(self) -> None:
         from model_price.mistral_catalogue import MistralCatalogue
 
-        client = DocumentClient(
-            {
-                MISTRAL_MODELS_URL: page,
-                hashed: MODEL_DATA,
-                "https://docs.mistral.ai/_next/static/chunks/decoy.js": "console.log(1)",
-            }
+        catalogue = MistralCatalogue(DocumentClient())
+        entry = catalogue.by_slug["mistral-large-4-0"]
+        self.assertEqual(entry["status"], "PublicPreview")
+        self.assertEqual(
+            entry["identifiers"]["apiNames"], ["mistral-large-4", "mistral-large-4-0"]
         )
-        catalogue = MistralCatalogue(client)
-        self.assertEqual(catalogue.bundle_url, hashed)
-        self.assertTrue(catalogue.entries)
+        self.assertEqual(entry["context_window"], 1000000)
 
     def test_a_page_that_publishes_no_model_data_still_fails_loudly(self) -> None:
-        page = '<html><head><script src="/_next/static/chunks/aaa.js"></script></head></html>'
         from model_price.mistral_catalogue import MistralCatalogue
 
-        client = DocumentClient(
-            {
-                MISTRAL_MODELS_URL: page,
-                "https://docs.mistral.ai/_next/static/chunks/aaa.js": "console.log(1)",
-            }
-        )
+        page = '<html><head><script src="/_next/static/chunks/aaa.js"></script></head></html>'
         with self.assertRaises(SourceError):
-            MistralCatalogue(client)
+            MistralCatalogue(DocumentClient({MISTRAL_MODELS_URL: page}))
 
     def test_pricing_controls_are_found_by_the_factors_they_publish(self) -> None:
         hashed = "https://docs.mistral.ai/_next/static/chunks/0i3snf-dni0to.js"
@@ -172,16 +204,15 @@ class MistralPricingTests(unittest.TestCase):
 
     def test_the_current_controls_publish_how_regional_rates_compose(self) -> None:
         bundle = (
-            '{value:"standard",label:x,factor:1,suffix:y},'
-            '{value:"batch",label:x,factor:.5,suffix:y},'
-            '{value:"priority",label:x,factor:1.75,suffix:y};'
-            "let i=t?1.1:1;return\"priority\"===e?1.75+(i-1):"
-            "(s.find(t=>t.value===e)?.factor??1)*i;"
+            'new Map([["standard",{label:"S",tooltip:"",multiplier:1}],'
+            '["batch",{label:"B",tooltip:"",multiplier:.5}],'
+            '["priority",{label:"P",tooltip:"",multiplier:1.75}]]);'
+            'regionalInference:"Regional inference (+10%)";'
         )
         modes, regional = pricing_factors(bundle)
         self.assertEqual(dict(modes), {"standard": Decimal(1), "batch": Decimal("0.5"), "priority": Decimal("1.75")})
         self.assertEqual(regional, Decimal("1.1"))
-        additive = additive_modes(bundle)
+        additive = additive_modes(modes)
         self.assertEqual(
             combined_factor("priority", Decimal("1.75"), regional, additive),
             Decimal("1.85"),
@@ -226,15 +257,17 @@ class MistralPricingTests(unittest.TestCase):
             ("priority", "default", "1.19", "2.38"),
             ("standard", "regional", "0.748", "1.496"),
             ("batch", "regional", "0.374", "0.748"),
-            ("priority", "regional", "1.309", "2.618"),
+            ("priority", "regional", "1.258", "2.516"),
         ):
             with self.subTest(mode=mode, scope=scope):
                 price = offer(record, mode, scope)["prices"][0]
                 self.assertEqual((price["amount"], price["list_amount"]), (amount, listed))
 
     def test_new_control_factors_and_modes_are_read_without_hard_coded_rates(self) -> None:
-        controls = CONTROLS.replace("factor:.5", "factor:.6")
-        controls = controls.replace('let b=[', 'let b=[{value:"flex",label:e=>e.text("Flex"),factor:.8},')
+        controls = CONTROLS.replace("multiplier:.5", "multiplier:.6")
+        controls = controls.replace(
+            "new Map([", 'new Map([["flex",{label:"Flex",tooltip:"",multiplier:.8}],'
+        )
         record = MistralAdapter(DocumentClient({CONTROLS_URL: controls})).query("mistral-large-4")[0]
         self.assertEqual(len(record["offers"]), 8)
         self.assertEqual(offer(record, "batch")["prices"][0]["amount"], "0.408")
@@ -315,18 +348,23 @@ class MistralPricingTests(unittest.TestCase):
         self.assertEqual(offer(record)["prices"][0]["amount"], "1.4")
 
     def test_an_unfamiliar_model_family_needs_no_parser_name_list(self) -> None:
-        model = '{name:"Nebula 9",describe:e=>({description:e.text("A new model.")}),slug:"nebula-nine",status:"GA",identifiers:{apiNames:["nebula-api-9"]}}'
-        data = MODEL_DATA.replace("const models=[", "const models=[" + model + ",")
-        models = MODELS.replace("</main>", '<a href="/models/nebula-nine">Nebula 9</a></main>')
-        row = '<tr><td><a href="/models/nebula-nine">Nebula 9 ↗</a></td><td>$0.25</td><td>$0.025</td><td>$1</td></tr>'
-        prices = PRICES.replace("</tbody>", row + "</tbody>", 1)
-        adapter = MistralAdapter(DocumentClient({MODEL_DATA_URL: data, MISTRAL_MODELS_URL: models, MISTRAL_PRICING_URL: prices}))
+        record = {
+            "id": 1, "slug": "nebula-nine", "version": None, "status": "ga",
+            "name": "Nebula 9", "description": "A new model.",
+            "modelIds": ["nebula-api-9"], "aliases": ["nebula-nine", "nebula-api-9"],
+        }
+        models = model_page([record])
+        prices = one_model_pricing(
+            "Nebula 9", "nebula-nine", "$0.25", "$0.025", "$1"
+        )
+        adapter = MistralAdapter(
+            DocumentClient({MISTRAL_MODELS_URL: models, MISTRAL_PRICING_URL: prices})
+        )
         self.assertEqual(offer(adapter.query("nebula-api-9")[0])["prices"][0]["amount"], "0.25")
 
     def test_unreadable_sources_never_masquerade_as_empty_catalogues(self) -> None:
         for url, text in (
-            (MODEL_DATA_URL, "const models=[];"),
-            (MISTRAL_MODELS_URL, '<html><script src="https://other.example/2894-fake.js"></script></html>'),
+            (MISTRAL_MODELS_URL, "<html>No model data</html>"),
             (MISTRAL_PRICING_URL, "<h1>Pricing unavailable</h1>"),
             (CONTROLS_URL, "const modes=[];"),
         ):
@@ -343,41 +381,74 @@ class MistralEvidenceTests(unittest.TestCase):
         assert item is not None
         self.assertEqual(item["lifecycle"], "preview")
         self.assertIn("52B active parameters", item["summary"])
-        self.assertEqual(item["specifications"]["context_window"], "1M")
+        self.assertEqual(item["specifications"]["context_window"], 1000000)
         self.assertEqual(item["source"]["url"], f"{MISTRAL_MODELS_URL}/mistral-large-4-0")
         self.assertIn("function-calling", item["capabilities"])
         self.assertIsNone(source.describe("mistral-large-4-fake", "Mistral Large 4"))
 
     def test_missing_descriptions_do_not_suppress_prices_and_long_prose_is_whole(self) -> None:
-        data = MODEL_DATA.replace("description:e.text(", "description:e.missing(")
-        client = DocumentClient({MODEL_DATA_URL: data})
+        record = {
+            "id": 1, "slug": "mistral-large-4-0", "version": None, "status": "publicPreview",
+            "name": "Mistral Large 4", "modelIds": ["mistral-large-4", "mistral-large-4-0"],
+            "aliases": ["mistral-large-4-0", "mistral-large-4"],
+        }
+        prices = one_model_pricing("Mistral Large 4", "mistral-large-4-0")
+        client = DocumentClient(
+            {MISTRAL_MODELS_URL: model_page([record]), MISTRAL_PRICING_URL: prices}
+        )
         self.assertTrue(MistralAdapter(client).query("mistral-large-4")[0]["offers"])
         self.assertIsNone(MistralDescriptionSource(client).describe("mistral-large-4"))
         long_summary = "Mistral Large 4 is a multimodal model. " * 12
-        entry = next(item for item in model_entries(MODEL_DATA) if item["name"] == "Mistral Large 4")
-        data = MODEL_DATA.replace(json.dumps(entry["description"]), json.dumps(long_summary))
-        description = MistralDescriptionSource(DocumentClient({MODEL_DATA_URL: data})).describe("mistral-large-4")
+        record["description"] = long_summary
+        description = MistralDescriptionSource(
+            DocumentClient(
+                {MISTRAL_MODELS_URL: model_page([record]), MISTRAL_PRICING_URL: prices}
+            )
+        ).describe("mistral-large-4")
         assert description is not None
         self.assertEqual(description["summary"], long_summary.strip())
         self.assertTrue(description["summary_needs_condensing"])
 
     def test_bundle_properties_cannot_be_inferred_from_prose_or_executed(self) -> None:
-        body = '{name:"Test",describe:e=>({description:e.text("status:GA, apiNames:[fake], contextLength:1M")}),slug:"test-page",status:"PublicPreview",identifiers:{apiNames:["test-api"]},contextLength:"32k"}'
-        entry = model_entries(body)[0]
+        record = {
+            "id": 1, "slug": "test-page", "version": None, "status": "publicPreview",
+            "name": "Test",
+            "description": "status:GA, apiNames:[fake], contextLength:1M",
+            "modelIds": ["test-api"], "aliases": ["test-page", "test-api"],
+            "contextWindow": 32000,
+        }
+        entry = model_entries(model_page([record]))[0]
         self.assertEqual(entry["status"], "PublicPreview")
-        self.assertEqual(entry["contextLength"], "32k")
+        self.assertEqual(entry["context_window"], 32000)
         self.assertEqual(entry["identifiers"]["apiNames"], ["test-api"])
         with self.assertRaises(SourceError):
             literal_at("fetch('https://example.test')")
 
     def test_unreadable_introduction_properties_do_not_suppress_price_results(self) -> None:
-        data = re.sub(r'capabilities:\{[^}]+\}', 'capabilities:unreadable()', MODEL_DATA)
-        client = DocumentClient({MODEL_DATA_URL: data})
+        record = {
+            "id": 1, "slug": "mistral-large-4-0", "version": None, "status": "publicPreview",
+            "name": "Mistral Large 4", "description": "A multimodal model.",
+            "modelIds": ["mistral-large-4", "mistral-large-4-0"],
+            "aliases": ["mistral-large-4-0", "mistral-large-4"],
+            "features": "unreadable",
+        }
+        client = DocumentClient(
+            {
+                MISTRAL_MODELS_URL: model_page([record]),
+                MISTRAL_PRICING_URL: one_model_pricing(
+                    "Mistral Large 4", "mistral-large-4-0"
+                ),
+            }
+        )
         resolver = DescriptionResolver({"mistral": MistralDescriptionSource(client)})
-        payload = query_adapters([MistralAdapter(client)], "mistral-large-4", exact=True, descriptions=resolver)
+        payload = query_adapters(
+            [MistralAdapter(client)], "mistral-large-4", exact=True, descriptions=resolver
+        )
         self.assertEqual(payload["source_checks"][0]["status"], "available")
         self.assertEqual(offer(payload["results"][0])["prices"][0]["amount"], "0.68")
-        self.assertEqual(payload["model_descriptions"][0]["status"], "source_error")
+        description = payload["model_descriptions"][0]
+        self.assertEqual(description["status"], "available")
+        self.assertEqual(description["capabilities"], [])
 
     def test_notices_keep_announcement_shutdown_and_manual_replacement_separate(self) -> None:
         url, events, _ = read_events("mistral", DocumentClient(), [])
@@ -394,11 +465,17 @@ class MistralEvidenceTests(unittest.TestCase):
     def test_retired_status_with_no_date_is_evidence_and_ga_is_not_a_notice(self) -> None:
         events = read_events("mistral", DocumentClient(), [])[1]
         self.assertNotIn("mistral-large-4", {item["model_id"] for item in events})
-        retired = next(entry for entry in model_entries(MODEL_DATA) if entry["status"] == "Retired")
-        metadata = retired["metadata"]
-        data = MODEL_DATA.replace('retirementDate:' + json.dumps(metadata["retirementDate"]), 'retirementDate:null')
-        events = read_events("mistral", DocumentClient({MODEL_DATA_URL: data}), [])[1]
-        self.assertIn(retired["identifiers"]["apiNames"][0], retired_model_ids(events, datetime.fromisoformat(NOW)))
+        retired = {
+            "id": 1, "slug": "labs-old", "version": None, "status": "retired",
+            "name": "Old Model", "modelIds": ["old-api"],
+            "aliases": ["labs-old", "old-api"],
+        }
+        events = read_events(
+            "mistral", DocumentClient({MISTRAL_MODELS_URL: model_page([retired])}), []
+        )[1]
+        self.assertIn(
+            "old-api", retired_model_ids(events, datetime.fromisoformat(NOW))
+        )
 
     def test_prices_notices_and_introductions_share_one_public_inventory_read(self) -> None:
         client = DocumentClient()
@@ -409,17 +486,43 @@ class MistralEvidenceTests(unittest.TestCase):
             self.assertIsNotNone(source.describe(record["model_id"]))
         read_events("mistral", client, records)
         self.assertEqual(client.requests.count(MISTRAL_MODELS_URL), 1)
-        self.assertEqual(client.requests.count(MODEL_DATA_URL), 1)
+        self.assertEqual(client.requests.count(CONTROLS_URL), 1)
 
     def test_a_reassigned_live_alias_does_not_inherit_an_old_revisions_eos(self) -> None:
-        data = MODEL_DATA.replace('apiNames:["zai-glm-5-2"]', 'apiNames:["zai-glm-5-2","zai-glm-latest"]')
-        events = read_events("mistral", DocumentClient({MODEL_DATA_URL: data}), [])[1]
+        retired = {
+            "id": 1, "slug": "zai-glm-5-2", "version": None, "status": "deprecated",
+            "name": "Z.ai GLM 5.2", "modelIds": ["zai-glm-5-2", "zai-glm-latest"],
+            "aliases": ["zai-glm-5-2", "zai-glm-latest"],
+            "deprecatedAt": "2026-09-29T00:00:00.000Z",
+            "retiredAt": "2026-10-31T00:00:00.000Z",
+        }
+        current = {
+            "id": 2, "slug": "zai-glm-5-3", "version": None, "status": "ga",
+            "name": "Z.ai GLM 5.3", "modelIds": ["zai-glm-5-3", "zai-glm-latest"],
+            "aliases": ["zai-glm-5-3", "zai-glm-latest"],
+        }
+        events = read_events(
+            "mistral",
+            DocumentClient({MISTRAL_MODELS_URL: model_page([retired, current], [retired])}),
+            [],
+        )[1]
         self.assertIn("zai-glm-5-2", {item["model_id"] for item in events})
         self.assertNotIn("zai-glm-latest", {item["model_id"] for item in events})
 
     def test_aliases_absent_from_the_explicit_schedule_do_not_acquire_dates(self) -> None:
-        data = MODEL_DATA.replace('apiNames:["labs-leanstral-2603"]', 'apiNames:["labs-leanstral-2603","leanstral-latest"]')
-        events = read_events("mistral", DocumentClient({MODEL_DATA_URL: data}), [])[1]
+        retired = {
+            "id": 1, "slug": "leanstral-26-03", "version": None, "status": "retired",
+            "name": "Leanstral",
+            "modelIds": ["labs-leanstral-2603", "leanstral-latest"],
+            "aliases": ["leanstral-26-03", "labs-leanstral-2603", "leanstral-latest"],
+            "retiredAt": "2026-06-30T00:00:00.000Z",
+        }
+        scheduled = {**retired, "modelIds": ["labs-leanstral-2603"]}
+        events = read_events(
+            "mistral",
+            DocumentClient({MISTRAL_MODELS_URL: model_page([retired], [scheduled])}),
+            [],
+        )[1]
         self.assertIn("labs-leanstral-2603", {item["model_id"] for item in events})
         self.assertNotIn("leanstral-latest", {item["model_id"] for item in events})
 
@@ -473,7 +576,7 @@ class MistralEvidenceTests(unittest.TestCase):
         self.assertEqual([item["model_id"] for item in result["models"]], ["Voxtral TTS"])
 
     def test_news_remains_readable_when_the_independent_model_data_fails(self) -> None:
-        client = DocumentClient({MODEL_DATA_URL: SourceError("model docs unavailable")})
+        client = DocumentClient({MISTRAL_MODELS_URL: SourceError("model docs unavailable")})
         result = read_publications("mistral", client, datetime.fromisoformat(NOW))
         self.assertEqual(result["status"], "source_error")
         self.assertEqual(result["models"][0]["model_id"], "Mistral Large 4")
@@ -588,7 +691,7 @@ class MistralIntegrationTests(unittest.TestCase):
             store = SnapshotStore(Path(directory))
             self.scan(store, DocumentClient())
             saved = {key: store.read(key) for key in ("mistral", "lifecycle-mistral", "announcements-mistral")}
-            failed = self.scan(store, DocumentClient({MODEL_DATA_URL: SourceError("source offline")}), "2026-10-08T12:00:00+08:00")
+            failed = self.scan(store, DocumentClient({MISTRAL_MODELS_URL: SourceError("source offline")}), "2026-10-08T12:00:00+08:00")
             self.assertEqual(failed["status"], "source_error")
             self.assertEqual(failed["lifecycle"]["status"], "source_error")
             self.assertEqual(failed["announcements"]["status"], "source_error")
