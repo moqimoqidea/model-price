@@ -16,7 +16,7 @@ from typing import Any
 from ..parsing import clean_text
 from .base import TabularPricingAdapter
 
-MINIMAX_URL = "https://platform.minimax.cn/docs/guides/pricing-paygo.md"
+MINIMAX_URL = "https://platform.minimax.cn/docs/pricing/overview.md"
 
 # The video tables head their model column "模型/接口"; every other table names it
 # "模型". Both are the column a model id is published under.
@@ -28,6 +28,13 @@ MODEL_LIST_RE = re.compile(r"[/\n]")
 # A tab or an accordion is what states a service tier or a legacy section. Both
 # become headings so that the shared reader files their tables under them.
 CONTAINER_RE = re.compile(r'<Tab(?:s)?\s+title="([^"]+)"\s*>|<Accordion\s+title="([^"]+)"\s*>')
+# The export writes a cell's line break as a trailing backslash. Inside a model
+# cell that break separates the ID from its Chinese description, so it has to
+# reach the shared reader as a break rather than as part of the ID. Header cells
+# are left alone: there the backslash separates the charge from its unit
+# ("输出视频\ 每秒"), and splitting it would drop the unit the price needs.
+HARD_BREAK_RE = re.compile(r"\\[ \t]*\r?\n")
+CELL_RE = re.compile(r"(<td\b[^>]*>)(.*?)(</td>)", re.S | re.I)
 
 
 class MiniMaxAdapter(TabularPricingAdapter):
@@ -46,9 +53,18 @@ class MiniMaxAdapter(TabularPricingAdapter):
     def document_text(self) -> str:
         """Return the document with its containers spelled as headings."""
         if self._document is None:
+            document = self.document(MINIMAX_URL)
+            document = CELL_RE.sub(
+                lambda match: (
+                    f"{match.group(1)}"
+                    f"{HARD_BREAK_RE.sub('<br/>\n', match.group(2))}"
+                    f"{match.group(3)}"
+                ),
+                document,
+            )
             self._document = CONTAINER_RE.sub(
                 lambda match: f"\n### {match.group(1) or match.group(2)}\n",
-                self.document(MINIMAX_URL),
+                document,
             )
         return self._document
 
@@ -89,10 +105,11 @@ class MiniMaxAdapter(TabularPricingAdapter):
 
         A cell states either one ID per line or several separated by a slash. The
         words a cell adds after its first ID are prose unless they are a single
-        word, which is all a second ID ever is.
+        word, which is all a second ID ever is. A Chinese description has no
+        spaces either, so it is prose too: an ID is ASCII.
         """
         listed = MODEL_LIST_RE.split(display_name)
-        if note and " " not in note:
+        if note and " " not in note and note.isascii():
             listed.extend(MODEL_LIST_RE.split(note))
         return [part.strip() for part in listed if part.strip()]
 

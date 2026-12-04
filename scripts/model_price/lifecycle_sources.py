@@ -40,7 +40,7 @@ LifecycleEvent = dict[str, Any]
 
 SOURCES = {
     "aliyun": "https://help.aliyun.com/zh/model-studio/model-depreciation.md",
-    "volcengine": "https://docs.volcengine.com/docs/ark/model-deprecation-notice",
+    "volcengine": "https://docs.volcengine.com/docs/ark/model-deprecation-notice?lang=zh",
     "tencent": "https://cloud.tencent.com/document/product/1823/130758",
     "baidu": "https://cloud.baidu.com/doc/qianfan/s/zmh4stou3",
     "deepseek": DEEPSEEK_UPDATES_URL,
@@ -50,7 +50,7 @@ SOURCES = {
     "openai": "https://developers.openai.com/api/docs/deprecations.md",
     "anthropic": "https://platform.claude.com/docs/en/about-claude/model-deprecations.md",
     "google": "https://aistudio.google.com/docs/deprecations",
-    "xai": "https://docs.x.ai/llms.txt",
+    "xai": "https://docs.grok.com/llms.txt",
     "mistral": MISTRAL_MODELS_URL,
     "zhipu": "https://docs.bigmodel.cn/cn/guide/models/free/glm-4.5-flash.md",
     "minimax": "https://platform.minimax.io/docs/guides/models-intro.md",
@@ -1014,7 +1014,11 @@ def _minimax_notice_blocks(document: str) -> Iterator[tuple[str, str]]:
         if quote:
             lines.append(quote[1])
         elif lines:
-            yield clean_text(lines[0]), "\n".join(lines)
+            # The newer export marks a container as ``[accordion] Legacy Models``
+            # instead of the ``**Legacy Models**`` label it used before. The marker
+            # names the container, not the scope, so it comes off the title.
+            title = re.sub(r"^\[(?:accordion|tab)\]\s*", "", lines[0], flags=re.I)
+            yield clean_text(title), "\n".join(lines)
             lines = []
 
 
@@ -1182,7 +1186,7 @@ def tencent_notice(page: str, url: str) -> list[LifecycleEvent]:
 def xai_events(client: Any, index: str) -> list[LifecycleEvent]:
     """Discover migration notices from xAI's official documentation index."""
     links = re.findall(
-        r"\((https://docs\.x\.ai/developers/migration/[^)]+\.md)\)", index
+        r"\((https://docs\.(?:x\.ai|grok\.com)/developers/migration/[^)]+\.md)\)", index
     )
     found = []
     for url in dict.fromkeys(links):

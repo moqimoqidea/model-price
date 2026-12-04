@@ -420,12 +420,19 @@ def markdown_json_rows(document: str) -> list[list[str]]:
 
 
 def headed_document_tables(document: str) -> list[tuple[list[str], list[list[str]]]]:
-    """Read pricing tables from either rendered HTML or official Markdown."""
+    """Read pricing tables from rendered HTML and official Markdown.
+
+    One document may publish some sections as rendered HTML tables and others
+    as Markdown pipe tables (MiniMax's overview does). Returning only whichever
+    format is found first silently drops the other sections, so both are read.
+    """
     parser = TextTableParser()
     parser.feed(document.replace("\x00", ""))
-    if parser.tables:
-        return list(zip(parser.table_headings, parser.tables))
-    return markdown_tables(document)
+    rendered = list(zip(parser.table_headings, parser.tables))
+    drafted = markdown_tables(document)
+    if rendered and drafted:
+        return rendered + drafted
+    return rendered or drafted
 
 
 # --- what a price column is --------------------------------------------------

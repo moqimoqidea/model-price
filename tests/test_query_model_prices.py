@@ -1139,6 +1139,74 @@ class CatalogueRequestCountTests(unittest.TestCase):
         self.assertEqual(adapter.query("minimax-preview")[0]["offers"], [])
 
 
+class MiniMaxMixedTableTests(unittest.TestCase):
+    """MiniMax's overview mixes HTML and Markdown tables in one document.
+
+    Its video prices are rendered HTML while its language-model prices are
+    Markdown pipe tables. A reader that returns only the format it finds first
+    silently drops the language models, which is how MiniMax-M4 stayed invisible.
+    The HTML export also writes its cell line breaks as a trailing backslash.
+    """
+
+    DOCUMENT = """# 定价概览
+
+## 语言模型
+
+| **模型** | **输入价格**  元/百万 tokens | **输出价格**  元/百万 tokens | **缓存读取**  元/百万 tokens |
+| :- | :-: | :-: | :-: |
+| **MiniMax-M4** | 5.00 | 20.00 | 0.30 |
+| **MiniMax-M3.1-Flash** | 1.00 | 4.00 | 0.10 |
+
+## 视频
+
+<table>
+  <thead>
+    <tr>
+      <th>模型</th>
+      <th>输出分辨率</th>
+      <th>输出视频\\
+      每秒</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>**MiniMax-H3**\\
+      画质优先，适合高品质视频创作</td>
+      <td>2K</td>
+      <td>¥0.80</td>
+    </tr>
+  </tbody>
+</table>
+"""
+
+    def records(self):
+        adapter = MiniMaxAdapter(MappingClient({MINIMAX_URL: self.DOCUMENT}))
+        return {record["model_id"]: record for record in adapter.catalog_records()}
+
+    def test_language_models_are_read_beside_rendered_video_tables(self):
+        records = self.records()
+        self.assertIn("minimax-m4", records)
+        prices = {
+            price["type"]: (price["amount"], price["unit"])
+            for offer in records["minimax-m4"]["offers"]
+            for price in offer["prices"]
+        }
+        self.assertEqual(
+            prices,
+            {
+                "input": ("5.00", "CNY_per_million_tokens"),
+                "output": ("20.00", "CNY_per_million_tokens"),
+                "cache_hit": ("0.30", "CNY_per_million_tokens"),
+            },
+        )
+        self.assertIn("minimax-m3.1-flash", records)
+
+    def test_a_backslash_line_break_does_not_become_part_of_the_model_id(self):
+        records = self.records()
+        self.assertIn("minimax-h3", records)
+        self.assertEqual(records["minimax-h3"]["display_name"], "MiniMax-H3")
+
+
 XAI_MARKDOWN = """# Pricing
 
 ### Text API Pricing

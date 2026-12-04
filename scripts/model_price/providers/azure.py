@@ -51,7 +51,7 @@ ANTHROPIC_FOUNDRY_MARKDOWN_URL = (
 # The schedule Microsoft publishes for its own models: the literal model name, the
 # version that pins a deployment, and the day its deployments stop.
 AZURE_MODEL_RETIREMENTS_URL = (
-    "https://learn.microsoft.com/en-us/azure/ai-foundry/openai/concepts/model-retirements"
+    "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirements"
 )
 
 # The region every amount of every page is read for: East US, the region Azure lists

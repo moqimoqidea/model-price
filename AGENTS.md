@@ -410,6 +410,17 @@ even when the tests still pass.
     `provider`), because those answer a question about one model rather than the
     daily comparison. The policy travels from the adapter through the provider
     report; nothing infers it from a provider ID.
+25. **A registered source URL is the canonical address, not a redirect hop.**
+    Whenever a source is touched — a repair, a scan read failure, or a periodic
+    audit — check its registered URL for a redirect. Update the constant in the
+    owning module to the target; when the target redirects again, use the last
+    stable destination, not the first hop. Adapt the reader to the destination's
+    current format and content in the same change, keep the old URL out of the
+    request path, and record the old → new pair and the reason in
+    `references/source-notes.md`. Never leave a source knowingly depending on a
+    redirect: redirects can be geo-, user-agent-, or edge-cache-dependent, and
+    the failing path may only appear on another egress. A redirect target that
+    serves different content is a source change, not a URL rename.
 
 ## Where a change goes
 

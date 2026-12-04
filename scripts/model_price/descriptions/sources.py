@@ -59,7 +59,7 @@ OPENAI_MODELS_URL = "https://developers.openai.com/api/docs/models/all"
 ANTHROPIC_MODELS_URL = "https://platform.claude.com/docs/en/models/overview"
 ANTHROPIC_MODELS_MARKDOWN_URL = f"{ANTHROPIC_MODELS_URL}.md"
 GEMINI_MODELS_URL = "https://aistudio.google.com/docs/models"
-XAI_MODELS_URL = "https://docs.x.ai/developers/models"
+XAI_MODELS_URL = "https://docs.grok.com/developers/models"
 KIMI_MODELS_URL = "https://platform.kimi.com/docs/models.md"
 MINIMAX_MODELS_URL = "https://platform.minimax.cn/docs/guides/models-intro.md"
 ZHIPU_MODELS_URL = "https://docs.bigmodel.cn/cn/guide/start/model-overview.md"
@@ -298,7 +298,7 @@ class XAIDescriptionSource(MarkdownDetailSource):
     source_url = XAI_MODELS_URL
     source_kind = "official_markdown"
     url_for = staticmethod(
-        lambda model: f"https://docs.x.ai/developers/models/{normalize_model(model)}.md"
+        lambda model: f"https://docs.grok.com/developers/models/{normalize_model(model)}.md"
     )
 
 

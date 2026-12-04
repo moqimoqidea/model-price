@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from .base import TabularPricingAdapter
 
-XAI_URL = "https://docs.x.ai/developers/pricing"
+XAI_URL = "https://docs.grok.com/developers/pricing"
 XAI_MARKDOWN_URL = f"{XAI_URL}.md"
 
 

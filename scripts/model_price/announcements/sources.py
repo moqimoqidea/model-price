@@ -157,7 +157,7 @@ NEWS_SOURCES = {
         "html",
     ),
     "aws-bedrock": NewsSource(
-        "https://aws.amazon.com/about-aws/whats-new/",
+        "https://aws.amazon.com/new/",
         "https://aws.amazon.com/about-aws/whats-new/recent/feed/",
         r"GPT|Claude|Grok|Gemma|Llama|Nova|Mistral|Qwen",
         required_context=r"Bedrock",

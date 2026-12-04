@@ -33,12 +33,12 @@ from ..pricing import per_million_tokens
 from .base import CellRate, TabularPricingAdapter
 
 GOOGLE_CLOUD_PRICING_URL = (
-    "https://cloud.google.com/gemini-enterprise-agent-platform/generative-ai/pricing"
+    "https://cloud.google.com/model-garden/pricing"
 )
 # The schedule the same platform publishes beside its prices: the literal model id,
 # its release date, the day it retires and what replaces it.
 GOOGLE_CLOUD_MODEL_VERSIONS_URL = (
-    "https://cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions"
+    "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
 )
 
 # A tab panel becomes a heading carrying this marker. The tier is what the panel's

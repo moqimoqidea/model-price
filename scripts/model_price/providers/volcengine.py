@@ -20,7 +20,7 @@ from .base import TabularPricingAdapter
 from ..errors import SourceError
 from ..text import clean_text
 
-VOLCENGINE_PAGE_URL = "https://docs.volcengine.com/docs/82379/1544106"
+VOLCENGINE_PAGE_URL = "https://docs.volcengine.com/docs/ark/model-pricing?lang=zh"
 VOLCENGINE_DOC_API = (
     "https://docs.volcengine.com/api/doc/getDocDetail"
     "?DocumentID=1544106&LibraryID=82379&lang=zh"

@@ -398,9 +398,6 @@ Starting August 20, 2026, paid APIs remain for existing users. The free music ge
         self.assertEqual(found[0]["end_behavior"], "redirect")
 
     def test_xai_retired_slug_is_a_redirect_at_the_published_pt_time(self):
-        index = (
-            "[Migration](https://docs.x.ai/developers/migration/may-15-retirement.md)"
-        )
         page = """# Grok Model Retirement on May 15, 2026
 Effective May 15, 2026 at 12:00 PM PT, these models will be retired.
 | Model being retired | Redirect target after May 15 |
@@ -408,9 +405,16 @@ Effective May 15, 2026 at 12:00 PM PT, these models will be retired.
 | `grok-3` | `grok-4.3` |
 """
         client = SimpleNamespace(get_text=lambda _: page)
-        found = xai_events(client, index)
-        self.assertEqual(found[0]["redirect_at"], "2026-05-15T12:00-07:00")
-        self.assertIsNone(found[0]["eos_at"])
+        # The index moved to docs.grok.com; the older docs.x.ai links stay readable.
+        for host in ("docs.x.ai", "docs.grok.com"):
+            with self.subTest(host=host):
+                index = (
+                    f"[Migration](https://{host}/developers/migration/"
+                    "may-15-retirement.md)"
+                )
+                found = xai_events(client, index)
+                self.assertEqual(found[0]["redirect_at"], "2026-05-15T12:00-07:00")
+                self.assertIsNone(found[0]["eos_at"])
 
 
 class LifecycleScanTests(unittest.TestCase):

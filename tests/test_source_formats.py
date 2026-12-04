@@ -168,6 +168,22 @@ GLM-5.3 新一代旗舰模型上线
         self.assertTrue(all(item["eos_at"] == "2026-08-20" and item["scope"] == "MiniMax free music API" for item in shutdown))
         self.assertNotIn("music-3.0", {item["model_id"] for item in found})
 
+    def test_minimax_accordion_marker_is_not_part_of_the_legacy_scope(self) -> None:
+        # The 2026-12 export labels the container ``[accordion] Legacy Models``
+        # instead of the former ``**Legacy Models**`` title. The marker is
+        # layout, not scope: leaving it on hides the whole legacy table.
+        document = """> [accordion] Legacy Models
+>
+> | **Models** | **Description** |
+> | :- | :- |
+> | [MiniMax-M3](/docs/api-reference/text-anthropic-api) | Frontier coding model |
+"""
+        found = minimax_events(document)
+        self.assertEqual(
+            [(item["model_id"], item["notice_status"]) for item in found],
+            [("MiniMax-M3", "legacy")],
+        )
+
     def test_minimax_incomplete_notice_cannot_be_hidden_by_readable_legacy_tables(self) -> None:
         text = (FIXTURES / "minimax-models-quoted.md").read_text()
         with self.assertRaises(SourceError):

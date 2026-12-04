@@ -111,6 +111,70 @@ document, and a failure still surfaces as `source_error`.
 Parsed-cache version 46 invalidates older source results; catalogue, retirement,
 and announcement baseline versions are unchanged.
 
+## Document export changes checked on 2026-12-04
+
+MiniMax's pay-as-you-go URL now answers `307` to
+`https://platform.minimax.cn/docs/pricing/overview.md`. The overview publishes one
+document in two table formats at once: the language-model and speech prices are
+Markdown pipe tables while the video and image prices are rendered HTML tables.
+The shared reader returned only the first format it found, so the Markdown
+language-model table (including the newly listed `MiniMax-M4` and
+`MiniMax-M3.1-Flash`) never reached the catalogue. `headed_document_tables` now
+reads both formats and concatenates them; each table keeps its own heading path,
+and the existing model/price-column filters still decide what is a price row.
+
+The HTML export also writes a cell's line break as a trailing backslash rather
+than `<br>`. In a model cell that break separates the ID from its Chinese
+description, so `MiniMaxAdapter.document_text` turns it into `<br>` inside `<td>`
+cells only. Header cells keep the backslash: there it separates a charge from its
+unit (`输出视频\ 每秒`), and splitting it would drop the unit the price is billed
+in. A Chinese description has no spaces, so `model_variants` also requires an
+ASCII note before reading it as a second model ID; otherwise the description
+became a phantom model.
+
+The reader now returns 14 MiniMax records, including `minimax-m4`,
+`minimax-m3.1-flash`, the clean `minimax-h3*` video IDs, speech IDs, and the
+priced MCP `api-vlm` row. Historical accordion tables remain blockquoted and are
+not read as current prices.
+
+The same export also marks the lifecycle document's container as
+`> [accordion] Legacy Models` where it used to write `> **Legacy Models**`.
+`_minimax_notice_blocks` now strips the `[accordion]`/`[tab]` marker before the
+scope is matched, so the legacy table is readable again (10 legacy entries; the
+free-music notice is no longer published on that page). Parsed-cache version 47
+invalidates older source results; catalogue, retirement, and announcement
+baseline versions are unchanged.
+
+### Source URL audit checked on 2026-12-04
+
+Every registered price, lifecycle, description, and announcement URL was read
+once without following redirects. These hops were found and the registered URL
+was changed to the destination in the owning module:
+
+- Google Cloud pricing: `cloud.google.com/gemini-enterprise-agent-platform/
+  generative-ai/pricing` → `cloud.google.com/model-garden/pricing`.
+- Google Cloud model versions: `cloud.google.com/vertex-ai/generative-ai/
+  docs/learn/model-versions` → `docs.cloud.google.com/gemini-enterprise-
+  agent-platform/models/model-versions` (a second hop; the final URL is used).
+- Volcengine price page: `docs.volcengine.com/docs/82379/1544106` →
+  `docs.volcengine.com/docs/ark/model-pricing?lang=zh`. The Markdown document API
+  keeps its `DocumentID=1544106` endpoint; the page URL is provenance.
+- Volcengine deprecation notice: add `?lang=zh` to the registered URL.
+- xAI pricing, models, and lifecycle index: `docs.x.ai/...` →
+  `docs.grok.com/...`. The lifecycle index now links its migration pages on the
+  new host, so `xai_events` accepts both hosts when matching migration links.
+- Azure Foundry retirements: `learn.microsoft.com/en-us/azure/ai-foundry/...` →
+  `learn.microsoft.com/en-us/azure/foundry/...`.
+- MiniMax pricing: `docs/guides/pricing-paygo.md` → `docs/pricing/overview.md`
+  (the old URL 307s here).
+- AWS What's New index (evidence link only; the reader fetches the feed):
+  `aws.amazon.com/about-aws/whats-new/` → `aws.amazon.com/new/`.
+
+`x.ai/news` answers `403` to a credential-free read (not a redirect) and the
+Tencent bulletin API answers `405` to GET by design; neither is a moved source.
+Google Cloud's lifecycle page answers 53 events, Volcengine 59, Azure 6, MiniMax
+10 legacy entries, and xAI 9 redirect milestones after the URL changes.
+
 ## Model announcements
 
 `model_price/announcements/` reads official publication evidence independently
@@ -193,7 +257,7 @@ source keeps its last successful notice archive.
 
 | Platform | Official evidence | Meaning and limits |
 | --- | --- | --- |
-| Volcengine Ark | [Model deprecation notice](https://docs.volcengine.com/docs/ark/model-deprecation-notice) | Read the page's official `getDocDetail` `Result.MDContent`, because the rendered HTML sometimes omits its tables. Batch timeline gives announcement/start, EOM, EOS; model rows may override EOS. Some embedding rows state EOM while existing access continues. |
+| Volcengine Ark | [Model deprecation notice](https://docs.volcengine.com/docs/ark/model-deprecation-notice?lang=zh) | Read the page's official `getDocDetail` `Result.MDContent`, because the rendered HTML sometimes omits its tables. Batch timeline gives announcement/start, EOM, EOS; model rows may override EOS. Some embedding rows state EOM while existing access continues. |
 | Tencent TokenHub | [Product announcement index](https://cloud.tencent.com/document/product/1823/130758) and its linked [individual notices](https://cloud.tencent.com/announce/detail/2469) | Read exact `model` parameters or the literal ID in a labelled 下线模型 field, and prose or labelled 下线时间 schedules. Preserve seconds and separately stated redirect dates. Conditional migrations retain their qualification in `scope`; an announcement-time example of the latest model never becomes a fixed redirect target. Price notices alone are insufficient retirement evidence. Follow up to 17 unique notices, reserving the other three document reads within the default host budget; rolling omissions retain archived events. |
 | Baidu Qianfan | [Retirement mechanism and history](https://cloud.baidu.com/doc/qianfan/s/zmh4stou3) | Historical table gives registration and retirement dates per hosted model, plus recommended replacement. Its example row is excluded. |
 | Aliyun Bailian | [Withdrawal index, official Markdown](https://help.aliyun.com/zh/model-studio/model-depreciation.md), its linked [bulletins](https://www.aliyun.com/notice/118177), and [dated retired-model tabs](https://help.aliyun.com/zh/model-studio/rate-limit.md) | Read the index and each unique bulletin through its anonymous `GET https://t.aliyun.com/abs/bulletin/bulletinDetail?language=zh&website=cn&id=<notice-id>` API. Validate success, notice identity, the domestic platform, and the Chinese withdrawal body in `data.info.detailList`. Model columns, labelled shutdown lists, and explicit single-model shutdown sentences supply literal IDs; a bullet list counts only when it stands before any table, so a notice's later schedule bullets are not read as model names; a family heading does not withdraw its mainline ID, and adjacent model paragraphs stay separate. `publishTime` gives the announcement instant; a published `impactTime` point in `Asia/Shanghai` can refine the prose's day, but a change window never invents a precise EOS. Recommended replacements require manual migration. Older image-only lists used the dated `已下线模型` tabs in the official rate-limit document; checked 2026-10-11 the vendor had emptied that section to a single pointer line, with no tab left in it and the rest of the same document still rendering its own, so when that back-fill is withdrawn or unreachable the affected batch dates are returned as `image_only_dates` and every readable notice still publishes. A dated table that is present but omits one of those batches remains a source error, and a zero limit outside `已下线模型` is not retirement evidence. This reader is independent of price-catalogue success or `OfflineInfo` availability. |
@@ -204,12 +268,12 @@ source keeps its last successful notice archive.
 | OpenAI | [API deprecations](https://developers.openai.com/api/docs/deprecations) | Published notification and shutdown tables, with the shared Docs MCP fallback described below. Columns are resolved by header wording (`Shutdown date`, a column naming models, `Notice date`, `… replacement`); a feature/endpoint table withdraws a product surface, not a model. A row may name several aliases separated by escaped Markdown pipes, rejoined before reading; each literal ID gets its own event. Two alternative replacements name no single replacement. The official `shutdown_date` API requires credentials and is outside this public reader. |
 | Anthropic | [Model deprecations](https://platform.claude.com/docs/en/about-claude/model-deprecations) | Deprecated and retired table applies to Anthropic-operated API. A row explicitly marked Retired is down even if its retirement date is blank. Partner platform schedules may differ. Active models' “not sooner than” dates are not shutdown promises. |
 | Google Gemini | [Gemini API deprecations](https://aistudio.google.com/docs/deprecations) | Shutdown dates are the *earliest possible* dates. The page lists already-shutdown models under its **Deprecated models** sections, including rows with no published shutdown date. Only that explicit section confirms retirement; reaching an unshaded row's date does not. |
-| xAI | [Official migration guides](https://docs.x.ai/developers/migration/may-15-retirement) | Old slugs can continue to resolve through automatic redirection, with billing at replacement-model prices. Read the effective PT clock where given; a date-only notice remains date-only. |
+| xAI | [Official migration guides](https://docs.grok.com/developers/migration/may-15-retirement) | Old slugs can continue to resolve through automatic redirection, with billing at replacement-model prices. Read the effective PT clock where given; a date-only notice remains date-only. |
 | Mistral AI | [Model directory](https://docs.mistral.ai/models) and [lifecycle policy](https://docs.mistral.ai/inference/model-lifecycle) | The explicit deprecated/retired table's API column selects the literal IDs; its header and body are rendered as separate tables. The same public model data publishes `status`, `metadata.deprecationDate`, `metadata.retirementDate`, and a recommended replacement. Dates are not expanded to aliases absent from that schedule. Deprecation is an announcement, not EOM. The policy explicitly states retired identifiers return 404, so replacements are manual recommendations, not redirects. A currently reassigned alias does not inherit an old revision's EOS. Date-only values and explicit undated Retired statuses remain distinct. |
 | Zhipu BigModel | [GLM-4.5-Flash](https://docs.bigmodel.cn/cn/guide/models/free/glm-4.5-flash.md), [GLM-Z1](https://docs.bigmodel.cn/cn/guide/models/text/glm-z1.md), and [GLM-4.5](https://docs.bigmodel.cn/cn/guide/models/text/glm-4.5.md) model pages | No central retirement feed. Read explicit banner text on these known official pages: a dated shutdown with automatic routing, an undated “已下线” series notice, and undated “即将下线” plans. Only literal named IDs are recorded; a series notice is not expanded into guessed variants. These pages are a maintained source list, not a complete vendor-wide schedule. |
 | OpenRouter | The models API entry itself | Each catalogue entry publishes its own `expiration_date` while the model is still served, so the date is an announced withdrawal rather than the catalogue going quiet. Read from the fresh price records. |
-| Google Cloud Vertex | [Model versions and lifecycle](https://cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions) | One table per modality: the literal model ID, its release date, its retirement date and what replaces it. A date the page qualifies ("July 21, 2027 or later", "No sooner than May 20, 2028") is a floor and is recorded as `eos_earliest`; "No retirement date announced" yields no event. |
-| Azure Foundry | [Model retirements](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/concepts/model-retirements) | A table of the literal model name, the version pinning a deployment, and the day its deployments stop. Only dates the vendor states are read: a training date published as a floor ("No earlier than 2027-04-01") is not a day anything happens, so it is not recorded as a milestone. |
+| Google Cloud Vertex | [Model versions and lifecycle](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions) | One table per modality: the literal model ID, its release date, its retirement date and what replaces it. A date the page qualifies ("July 21, 2027 or later", "No sooner than May 20, 2028") is a floor and is recorded as `eos_earliest`; "No retirement date announced" yields no event. |
+| Azure Foundry | [Model retirements](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirements) | A table of the literal model name, the version pinning a deployment, and the day its deployments stop. Only dates the vendor states are read: a training date published as a floor ("No earlier than 2027-04-01") is not a day anything happens, so it is not recorded as a milestone. |
 | Kling | [Public documentation index](https://klingai.com/document-api/llms.txt) and [API update log](https://klingai.com/document-api/updates/api.md), checked 2026-10-10 | No public per-model retirement timetable was found in these sources. The log dates effect-template withdrawals and explicitly states that the older API continues without a shutdown plan; neither retires the models named in an upgrade. Console notices require sign-in and third-party reports cannot establish Kling's dates. Retain `no_public_schedule`; the public documentation itself is reachable. |
 | AWS Bedrock | [Model lifecycle (Legacy), official Markdown](https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.md) and [current lifecycle policy](https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle.md) | The Legacy document covers models launched before 2026-09-07. Read its scheduled-EOL table and historical labelled Markdown lists, including repeated regional groups. Keep the literal namespaced `Model ID` (including `:0`/`:1`), the stated Regions, and the exception for private extended-access agreements together in `scope`. `Legacy date` is EOM for new adoption, not the announcement date; `EOL date` is EOS, and the historical section explicitly confirms retirement. Public extended access is continued service, not automatic migration or an independently quoted price. Newer models publish their dates on model cards and are outside this central-table reader's coverage; minimum-availability dates and creator-platform notices do not substitute for a Bedrock shutdown. A network or parsing failure is `source_error`, never `no_public_schedule`. |
 | MiniMax | [Official model overview](https://platform.minimax.io/docs/guides/models-intro.md) | `Legacy Models` sections identify old versions but provide no shutdown date and do not prove service cessation. Both source MDX `Accordion`/`Note` blocks and the exported quoted tables/`[!NOTE]` blocks retain their own scope. A separate music notice explicitly discontinues three free music API IDs on 2026-08-20; the paid API restriction applies only to new users and does not retire those models. A missing date or unreadable legacy table fails the notice read even when another block remains readable. |
@@ -503,7 +567,12 @@ than its API. This is runtime report metadata, not part of snapshot identity.
   while this page carries the whole catalogue, so the Markdown is both simpler and
   far broader. Only headers naming a per-million-token rate are read; the
   per-request (`单价`) and per-character speech tables are skipped.
-- MiniMax: `https://platform.minimax.cn/docs/guides/pricing-paygo.md`, split into the language-model and speech sections. `platform.minimaxi.com` serves the identical document.
+- MiniMax: `https://platform.minimax.cn/docs/pricing/overview.md` (the former
+  `docs/guides/pricing-paygo.md` 307s here). That page mixes rendered HTML tables
+  (video, image) with Markdown pipe tables (language models, speech); both formats
+  are read. The HTML cells write line breaks as a trailing backslash, which the
+  adapter normalises inside `<td>` cells only. `platform.minimaxi.com` serves the
+  identical document.
 - Xiaomi MiMo: `https://mimo.mi.com/docs/zh-CN/price/pay-as-you-go`. The
   older table's first column was the product line (`MiMo-V2.5 系列`), so that
   labelled series column remains a fallback. Current tables explicitly label
@@ -579,7 +648,7 @@ than its API. This is runtime report metadata, not part of snapshot identity.
   rate that takes over — because the current rate is itself the promotion and the
   table publishes no list price to strike through. Every pair doubles, which is what
   a reading of the pairs is checked against. The cell's sentence stays in `display`.
-- xAI Grok: `https://docs.x.ai/developers/pricing.md`. The rendered HTML page splits the text-pricing header across two rows with merged cells, which the shared table reader cannot align; the official Markdown keeps a single header row. Long-context billing tiers live in a trailing parenthetical in the model cell (`grok-4.6 (≥ 200k prompt tokens)`), so they are preserved as a `context_tier` condition rather than dropped with the model id.
+- xAI Grok: `https://docs.grok.com/developers/pricing.md`. The rendered HTML page splits the text-pricing header across two rows with merged cells, which the shared table reader cannot align; the official Markdown keeps a single header row. Long-context billing tiers live in a trailing parenthetical in the model cell (`grok-4.6 (≥ 200k prompt tokens)`), so they are preserved as a `context_tier` condition rather than dropped with the model id.
 
 ### Mistral's public documentation data
 
