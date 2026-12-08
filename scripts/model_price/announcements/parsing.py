@@ -319,14 +319,24 @@ def release_note_entries(entries: list[dict[str, Any]], base_url: str) -> list[d
 
 
 def _embedded_values(text: str, key: str) -> list[Any]:
-    """Read a named value from public Next.js payloads without running scripts."""
+    """Read a named value from public Next.js payloads without running scripts.
+
+    Consecutive ``self.__next_f.push`` calls are fragments of one Flight stream,
+    so they are joined in document order before decoding. A post card can straddle
+    two fragments; decoding a fragment alone truncates its value and turns a
+    readable index into a source error.
+    """
     decoder = json.JSONDecoder()
+    stream = "".join(
+        json.loads(match[1])
+        for match in re.finditer(
+            r'self\.__next_f\.push\(\[\d+,\s*("(?:\\.|[^"\\])*")\]\)', text
+        )
+    )
     values = []
-    for match in re.finditer(r'self\.__next_f\.push\(\[\d+,\s*("(?:\\.|[^"\\])*")\]\)', text):
-        payload = json.loads(match[1])
-        for marker in re.finditer(r'"' + re.escape(key) + r'"\s*:\s*', payload):
-            value, _ = decoder.raw_decode(payload, marker.end())
-            values.append(value)
+    for marker in re.finditer(r'"' + re.escape(key) + r'"\s*:\s*', stream):
+        value, _ = decoder.raw_decode(stream, marker.end())
+        values.append(value)
     return values
 
 

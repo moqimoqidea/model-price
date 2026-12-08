@@ -797,6 +797,28 @@ class BlogDiscoveryRegressionTests(unittest.TestCase):
         self.assertEqual(result["models"][0]["published_at"], "2026-10-12")
         self.assertEqual(client.calls, [spec.index_url, url])
 
+    def test_ant_blog_reads_a_post_card_split_across_flight_chunks(self) -> None:
+        """Consecutive Flight pushes are one stream; a card may cross the seam."""
+        spec = NEWS_SOURCES["ant-ling"]
+        stream = json.dumps([{"post": {
+            "slug": "ling-9-release", "title": "Ling-9-flash: More Useful Work",
+            "date": "2026-10-12", "tags": ["Model Release"], "summary": "A new model.",
+        }}], ensure_ascii=False)
+        cut = stream.index("Ling-9-flash") + 4
+        index = "".join(
+            "<script>self.__next_f.push([1," + json.dumps(part, ensure_ascii=False) + "])</script>"
+            for part in (stream[:cut], stream[cut:])
+        )
+        url = spec.url + "ling-9-release/"
+        client = MappingClient({
+            spec.index_url: index,
+            url: "<h1>Ling-9-flash</h1><p>Ling-9-flash is a reasoning model.</p>",
+        })
+        result = read_publications("ant-ling", client, self.reference)
+        self.assertEqual(result["status"], "available")
+        self.assertEqual([item["model_id"] for item in result["models"]], ["Ling-9-flash"])
+        self.assertEqual(client.calls, [spec.index_url, url])
+
     def test_seed_blog_paginates_past_old_pinned_posts_and_reuses_its_inventory(self) -> None:
         model_url = "https://seed.bytedance.com/en/blog/spatial-release"
         def entry(title: str, slug: str, when: str) -> dict[str, Any]:
