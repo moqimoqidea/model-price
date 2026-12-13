@@ -29,6 +29,12 @@ from .models import model_matches, normalize_model
 
 
 RETRYABLE_HTTP_STATUSES = frozenset({408, 425, 429, 500, 502, 503, 504})
+# Xiaomi's document edge intermittently answers a valid static Markdown file with
+# HTTP 404 while the very same URL succeeds seconds later.  A bounded retry on
+# that host keeps a transient edge miss from dropping a day's retirement
+# baseline; a genuine removal still ends as HTTP 404 once attempts are exhausted.
+TRANSIENT_NOT_FOUND_HOSTS = frozenset({"mimo.mi.com"})
+TRANSIENT_NOT_FOUND_ATTEMPTS = 6
 SAFE_METHODS = frozenset({"GET", "HEAD"})
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -217,6 +223,9 @@ class HttpClient:
         may_retry = method in SAFE_METHODS if idempotent is None else idempotent
         attempts = self.attempts if may_retry else 1
         parts = urllib.parse.urlsplit(url)
+        flaky_not_found_host = (parts.hostname or "").lower() in TRANSIENT_NOT_FOUND_HOSTS
+        if may_retry and flaky_not_found_host:
+            attempts = max(attempts, TRANSIENT_NOT_FOUND_ATTEMPTS)
         merged = {
             **BROWSER_HEADERS,
             "accept-encoding": "gzip, deflate",
@@ -275,10 +284,17 @@ class HttpClient:
                     )
                     if mitigated:
                         verification = "edge"
+                    transient_not_found = (
+                        exc.code == 404
+                        and (urllib.parse.urlsplit(error_url).hostname or "").lower()
+                        in TRANSIENT_NOT_FOUND_HOSTS
+                    )
                     retryable = (
                         not challenge_retried
                         if challenge
-                        else mitigated or exc.code in RETRYABLE_HTTP_STATUSES
+                        else mitigated
+                        or exc.code in RETRYABLE_HTTP_STATUSES
+                        or transient_not_found
                     )
                     retry_after = self._parse_retry_after(
                         headers.get("retry-after")

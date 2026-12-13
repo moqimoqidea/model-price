@@ -377,6 +377,9 @@ even when the tests still pass.
     through `PriceSource.document()` and their documented read-only JSON APIs
     through `HttpClient`. `HttpClient` retries only safe requests,
     respects short `Retry-After` values, and enforces a per-host request budget.
+    One known document edge that intermittently answers a valid static file with
+    404 (`mimo.mi.com`) gets a bounded longer retry; a genuine removal still ends
+    as HTTP 404 after the attempts are exhausted.
     POST is never retried unless its caller marks the operation idempotent.
 22. **Retirement evidence is independent of catalogue disappearance.** A missing
     price row alone does not prove EOS. Keep each hosting platform's literal ID

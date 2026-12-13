@@ -549,9 +549,15 @@ def channel_notes(payload: dict[str, Any]) -> list[str]:
                 )
             )
         elif status in (BASELINE_CREATED, BASELINE_NOT_FOUND):
+            last_success = lifecycle.get("last_successful_at")
+            kept = (
+                f"；最近一次成功 {format_moment(last_success)}"
+                if status == BASELINE_NOT_FOUND and last_success
+                else ""
+            )
             lines.append(
                 sentence_text(
-                    f"{report['provider']['name']} 退役公告：{DELTA_STATUS_LABELS[status]}；记录 {lifecycle.get('event_count', 0)} 项"
+                    f"{report['provider']['name']} 退役公告：{DELTA_STATUS_LABELS[status]}；记录 {lifecycle.get('event_count', 0)} 项{kept}"
                 )
             )
         elif status == CHANGED and report["status"] in (EMPTY_SCAN, SOURCE_ERROR):

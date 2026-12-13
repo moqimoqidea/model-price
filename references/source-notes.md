@@ -820,7 +820,11 @@ Each host's request starts are at least one second apart, including retries and
 redirects, and each host has a 20-attempt budget per run. GET/HEAD and explicitly
 idempotent POST reads use at most three attempts for connection failures,
 incomplete reads, damaged compressed responses, and HTTP 408, 425, 429, 500, 502,
-503, and 504. Equal-jitter exponential backoff has a two-second base and a
+503, and 504. Xiaomi's document edge is the one known exception: it intermittently
+answers a valid static Markdown file with HTTP 404 while the same URL succeeds
+seconds later, so reads from `mimo.mi.com` make up to six attempts and treat a 404
+as retryable there. A genuine removal still ends as an HTTP 404 error once those
+attempts are exhausted. Equal-jitter exponential backoff has a two-second base and a
 30-second cap: the first waits are 1–2 seconds and 2–4 seconds. A valid Retry-After
 on an error response is a minimum delay, never a replacement that shortens this
 backoff. A requested wait above 30 seconds stops that host for the run; exhausted

@@ -86,9 +86,11 @@ def document_update_stamp(document: str, *, utc_offset: str = "") -> str | None:
 ENGLISH_DATE = re.compile(
     r"\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
     r"Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|"
-    r"Dec(?:ember)?)\s+\d{1,2},?\s+\d{4}\b",
+    r"Dec(?:ember)?)\s+\d{1,2}(?:,\s*|\s+)\d{4}\b",
     re.I,
 )
+ENGLISH_CLOCK = re.compile(r"(?<!\d)(\d{1,2}:\d{2}(?::\d{2})?)\s*,?\s*$")
+UTC_OFFSET = re.compile(r"UTC\s*([+\-])\s*(\d{1,2})(?::?(\d{2}))?", re.I)
 NUMERIC_DATE_RE = re.compile(
     r"(?P<year>20\d\d)\s*(?:年|[-/.])\s*(?P<month>\d{1,2})"
     r"\s*(?:月|[-/.])\s*(?P<day>\d{1,2})\s*日?"
@@ -118,12 +120,29 @@ def date_value(value: str, *, utc_offset: str = "") -> str | None:
         return f"{day}T{clock}{utc_offset}" if clock else day
     match = ENGLISH_DATE.search(value)
     if match:
-        candidate = match.group().replace(",", "")
+        # A vendor may omit the space after the comma ("October 21,2026") and
+        # may put the clock before the month, as Xiaomi does in
+        # "10:00, October 21,2026 (UTC+8)". Read the row instead of dropping it.
+        candidate = re.sub(r",\s*", " ", match.group())
         for fmt in ("%B %d %Y", "%b %d %Y"):
             try:
-                return datetime.strptime(candidate, fmt).date().isoformat()
+                day = datetime.strptime(candidate, fmt).date().isoformat()
             except ValueError:
                 continue
+            before = value[max(0, match.start() - 12):match.start()]
+            clock = ENGLISH_CLOCK.search(before)
+            if not clock:
+                return day
+            stated = UTC_OFFSET.search(value[match.end():match.end() + 24])
+            if stated:
+                sign = stated.group(1)
+                hours = int(stated.group(2))
+                minutes = stated.group(3)
+                offset = f"{sign}{hours:02d}:{int(minutes or 0):02d}"
+            else:
+                offset = utc_offset
+            return f"{day}T{clock.group(1)}{offset}" if offset else day
+        return None
     return None
 
 

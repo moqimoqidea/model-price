@@ -187,6 +187,31 @@ class OfflineReportTests(unittest.TestCase):
         self.assertNotIn("【渠道结论】", text)
         self.assertNotIn("【模型能力】", text)
 
+    def test_missing_retirement_baseline_names_the_last_successful_read(self) -> None:
+        payload = daily_payload()
+        report = payload["providers"][0]
+        report["lifecycle"] = {
+            "status": "baseline_not_found",
+            "event_count": 6,
+            "last_successful_at": "2026-12-09T09:36:42+08:00",
+        }
+        self.assertIn(
+            "退役公告：未找到匹配的历史基线；记录 6 项；"
+            "最近一次成功 2026-12-09 09:36（UTC+8）",
+            scan_notes(payload),
+        )
+
+    def test_first_retirement_baseline_does_not_claim_an_earlier_read(self) -> None:
+        payload = daily_payload()
+        payload["providers"][0]["lifecycle"] = {
+            "status": "baseline_created",
+            "event_count": 2,
+            "last_successful_at": None,
+        }
+        notes = scan_notes(payload)
+        self.assertIn("退役公告：首次建立基线；记录 2 项", notes)
+        self.assertNotIn("最近一次成功", notes)
+
     def test_nine_long_openrouter_introductions_shorten_without_reintroducing_rates(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             store = SnapshotStore(Path(directory))

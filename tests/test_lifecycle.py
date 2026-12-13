@@ -121,6 +121,17 @@ class OfficialSourceTests(unittest.TestCase):
         self.assertEqual(found[0]["redirect_at"], "2026-09-20T10:00+08:00")
         self.assertEqual(found[0]["eos_at"], "2026-10-01T10:00+08:00")
 
+    def test_xiaomi_reads_clocked_english_dates_without_a_space_after_the_comma(self):
+        page = """<table><tr><th>Deprecated Model</th><th>Deprecated Time</th>
+<th>System replacement time</th><th>System Replacement Model</th></tr>
+<tr><td>mimo-v2.5-pro</td><td>10:00, October 21,2026 (UTC+8)</td>
+<td>10:00, October 14,2026 (UTC+8)</td><td>mimo-v2.6-pro</td></tr></table>"""
+        found = xiaomi_events(page)
+        self.assertEqual(found[0]["model_id"], "mimo-v2.5-pro")
+        self.assertEqual(found[0]["eos_at"], "2026-10-21T10:00+08:00")
+        self.assertEqual(found[0]["redirect_at"], "2026-10-14T10:00+08:00")
+        self.assertEqual(found[0]["replacement"], "mimo-v2.6-pro")
+
     def test_anthropic_reads_retired_and_deprecated_but_not_active_rows(self):
         page = """| API model name | Current state | Deprecation date | Retirement date |
 | --- | --- | --- | --- |

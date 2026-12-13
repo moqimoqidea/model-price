@@ -27,6 +27,7 @@ from model_price.core import (
     DEFAULT_USER_AGENT,
     HttpClient,
     PacedRedirectHandler,
+    TRANSIENT_NOT_FOUND_ATTEMPTS,
 )
 from model_price.errors import SourceError
 
@@ -84,12 +85,13 @@ def http_error(
     *,
     headers: dict[str, str] | None = None,
     body: bytes = b"",
+    url: str = "https://example.test/a",
 ) -> urllib.error.HTTPError:
     response_headers = Message()
     for name, value in (headers or {}).items():
         response_headers[name] = value
     return urllib.error.HTTPError(
-        "https://example.test/a",
+        url,
         code,
         reason,
         response_headers,
@@ -162,6 +164,28 @@ class HttpClientTests(unittest.TestCase):
         with self.assertRaisesRegex(SourceError, r"request rejected.*HTTP 404"):
             self.client(opener).get_text("https://example.test/missing")
         self.assertEqual(len(opener.requests), 1)
+
+    def test_intermittent_not_found_on_a_known_edge_is_retried(self):
+        url = "https://mimo.mi.com/static/docs/updates/deprecate.md"
+        opener = SequenceOpener(
+            http_error(404, "Not Found", url=url),
+            http_error(404, "Not Found", url=url),
+            Response(b"# Model Deprecation"),
+        )
+        self.assertEqual(self.client(opener).get_text(url), "# Model Deprecation")
+        self.assertEqual(len(opener.requests), 3)
+
+    def test_known_edge_not_found_retry_is_bounded_and_still_fails(self):
+        url = "https://mimo.mi.com/static/docs/updates/deprecate.md"
+        opener = SequenceOpener(
+            *[
+                http_error(404, "Not Found", url=url)
+                for _ in range(TRANSIENT_NOT_FOUND_ATTEMPTS)
+            ]
+        )
+        with self.assertRaisesRegex(SourceError, r"request rejected.*HTTP 404"):
+            self.client(opener).get_text(url)
+        self.assertEqual(len(opener.requests), TRANSIENT_NOT_FOUND_ATTEMPTS)
 
     def test_retryable_server_error_reports_exhausted_attempts(self):
         opener = SequenceOpener(
