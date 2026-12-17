@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
-from typing import Any, Callable
+from typing import Any, Callable, Union
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 from ..deepseek_updates import DEEPSEEK_UPDATES_URL, entry_model_label, read_updates
@@ -718,7 +718,9 @@ CUSTOM_SOURCES: dict[str, tuple[str, str, Callable[..., list[dict[str, Any]]]]] 
 }
 
 
-PublicationRead = list[dict[str, Any]] | tuple[list[dict[str, Any]], list[str]]
+PublicationRead = Union[
+    list[dict[str, Any]], tuple[list[dict[str, Any]], list[str]]
+]
 PublicationReader = Callable[[Any, datetime], PublicationRead]
 
 

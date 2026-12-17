@@ -34,6 +34,9 @@ CONTAINER_RE = re.compile(r'<Tab(?:s)?\s+title="([^"]+)"\s*>|<Accordion\s+title=
 # are left alone: there the backslash separates the charge from its unit
 # ("输出视频\ 每秒"), and splitting it would drop the unit the price needs.
 HARD_BREAK_RE = re.compile(r"\\[ \t]*\r?\n")
+# Kept out of the f-string expression below: Python 3.9 rejects a backslash in
+# the expression part of an f-string, even inside a nested string literal.
+CELL_BREAK = "<br/>\n"
 CELL_RE = re.compile(r"(<td\b[^>]*>)(.*?)(</td>)", re.S | re.I)
 
 
@@ -57,7 +60,7 @@ class MiniMaxAdapter(TabularPricingAdapter):
             document = CELL_RE.sub(
                 lambda match: (
                     f"{match.group(1)}"
-                    f"{HARD_BREAK_RE.sub('<br/>\n', match.group(2))}"
+                    f"{HARD_BREAK_RE.sub(CELL_BREAK, match.group(2))}"
                     f"{match.group(3)}"
                 ),
                 document,
