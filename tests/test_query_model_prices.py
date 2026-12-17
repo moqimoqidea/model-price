@@ -128,6 +128,7 @@ from model_price.providers.tencent import (
 )
 from model_price.providers.volcengine import (
     VOLCENGINE_DOC_API,
+    VOLCENGINE_LIST_URL,
     VOLCENGINE_PAGE_URL,
     VolcengineAdapter,
 )
@@ -207,6 +208,76 @@ VOLC_MARKDOWN = """# 大语言模型
 |---|---|---|
 |doubao\\-seedream\\-5\\-0\\-flash |免费 |0.12 |
 """
+
+
+VOLC_LIST_MARKDOWN = """# 文本生成能力
+
+|模型 ID (Model ID) |能力支持 |长度限制（token） |限流 |
+|---|---|---|---|
+|[doubao-seed-2-0-pro-260215](https://ark.volcengine.com/region:cn-beijing/model/detail?Id=doubao-seed-2-0-pro) |深度思考 |上下文窗口: 256K |最大 RPM: 500 |
+|[deepseek-v4-1-flash-1214-261214](https://ark.volcengine.com/region:cn-beijing/model/detail?name=deepseek-v4-1-flash-1214) |深度思考 |上下文窗口: 1024K |最大 RPM: 3000 |
+|[deepseek-v4-flash-ga-260731](https://ark.volcengine.com/region:cn-beijing/model/detail?name=deepseek-v4-flash-ga) |深度思考 |上下文窗口: 1024K |最大 RPM: 500 |
+|[deepseek-v4-pro-preview-260101](https://ark.volcengine.com/region:cn-beijing/model/detail?name=deepseek-v4-pro-preview) |深度思考 |上下文窗口: 1024K |最大 RPM: 500 |
+|[doubao-seed-2-2-turbo-261215](https://ark.volcengine.com/region:cn-beijing/model/detail?name=doubao-seed-2-2-turbo) |深度思考 |上下文窗口: 1024K |最大 RPM: 30000 |
+
+# 图片生成能力
+
+|模型 ID (Model ID) |能力支持 |
+|---|---|
+|[doubao-seedream-5-0-flash-260915](https://ark.volcengine.com/region:cn-beijing/model/detail?name=doubao-seedream-5-0-flash) |图片生成 |
+|[doubao-seed-2-2-turbo-261215](https://ark.volcengine.com/region:cn-beijing/model/detail?name=doubao-seed-2-2-turbo) |深度思考 |
+"""
+
+VOLC_REAL_PRICING = """# 大语言模型
+
+## 在线推理（常规）
+
+|模型名称 |条件<br><br>K token |输入<br><br>元/M token |输出<br><br>元/M token |
+|---|---|---|---|
+|DeepSeek\\-V4.1\\-Flash |空闲时段 |1.00 |4.00 |
+||高峰时段 |2.00 |8.00 |
+|DeepSeek\\-V4.1\\-Flash经济版 |空闲时段 |0.80 |3.20 |
+||高峰时段 |1.60 |6.40 |
+|Doubao\\-Seed\\-2.1\\-pro |\\- |3.00 |15.00 |
+|Doubao\\-Seed\\-World\\-1.0 |\\- |2.00 |10.00 |
+
+# 图片生成模型
+
+|模型名称 |输出图单价（元/张） |
+|---|---|
+|Doubao\\-Seedream\\-5.0\\-flash |0.12 |
+"""
+
+VOLC_REAL_LIST = """# 文本生成能力
+
+|模型 ID (Model ID) |能力支持 |
+|---|---|
+|[deepseek-v4-1-flash-1214-261214](https://ark.volcengine.com/region:cn-beijing/model/detail?name=deepseek-v4-1-flash-1214) |深度思考 |
+|[deepseek-v4-1-flash-260910](https://ark.volcengine.com/region:cn-beijing/model/detail?name=deepseek-v4-1-flash) |深度思考 |
+|[deepseek-v4-1-flash-1214-economy-261214](https://ark.volcengine.com/region:cn-beijing/model/detail?name=deepseek-v4-1-flash-1214-economy) |深度思考 |
+|[deepseek-v4-1-flash-economy-261017](https://ark.volcengine.com/region:cn-beijing/model/detail?name=deepseek-v4-1-flash-economy) |深度思考 |
+|[doubao-seed-2-1-pro-260628](https://ark.volcengine.com/region:cn-beijing/model/detail?Id=doubao-seed-2-1-pro) |深度思考 |
+|[doubao-seed-2-1-pro-260915](https://ark.volcengine.com/region:cn-beijing/model/detail?Id=doubao-seed-2-1-pro) |深度思考 |
+|[doubao-seed-world-1-0-preview-261215](https://ark.volcengine.com/region:cn-beijing/model/detail?name=doubao-seed-world-1-0-preview) |创建世界 |
+|[doubao-seed-unpriced-261215](https://ark.volcengine.com/region:cn-beijing/model/detail?name=doubao-seed-unpriced) |深度思考 |
+
+# 图片生成能力
+
+|模型 ID (Model ID) |能力支持 |
+|---|---|
+|[doubao-seedream-5-0-flash-260915](https://ark.volcengine.com/region:cn-beijing/model/detail?name=doubao-seedream-5-0-flash) |图片生成 |
+"""
+
+
+def volc_client(pricing=VOLC_MARKDOWN, model_list=VOLC_LIST_MARKDOWN, updated_at="2026-09-14T03:03:07Z"):
+    payload = volc_payload(pricing)
+    payload["Result"]["UpdatedTime"] = updated_at
+    return MappingClient(
+        {
+            VOLCENGINE_DOC_API: json.dumps(payload),
+            VOLCENGINE_LIST_URL: model_list,
+        }
+    )
 
 
 def volc_payload(markdown=VOLC_MARKDOWN):
@@ -535,9 +606,7 @@ class OfficialUpdateStampTests(unittest.TestCase):
 
 class StructuredDocumentTests(unittest.TestCase):
     def adapter(self):
-        return VolcengineAdapter(
-            MappingClient({VOLCENGINE_DOC_API: json.dumps(volc_payload())})
-        )
+        return VolcengineAdapter(volc_client())
 
     def test_volcengine_reads_its_official_markdown(self):
         record = self.adapter().query("deepseek-v4-flash正式版")[0]
@@ -645,6 +714,92 @@ class StructuredDocumentTests(unittest.TestCase):
              mock.patch.object(adapter, "source_updated_at", return_value=None), \
              mock.patch.object(adapter, "_band_document", return_value=""):
             self.assertEqual(adapter.catalog_records()[0]["offers"], [])
+
+
+class VolcengineModelListTests(unittest.TestCase):
+    """Ark's price page names a model family; the model-list page owns its IDs."""
+
+    def adapter(self, pricing=VOLC_REAL_PRICING, model_list=VOLC_REAL_LIST):
+        return VolcengineAdapter(volc_client(pricing, model_list))
+
+    def records(self):
+        return {record["model_id"]: record for record in self.adapter().catalog_records()}
+
+    def test_a_literal_id_only_the_model_list_publishes_is_in_the_catalogue(self):
+        record = self.records()["deepseek-v4-1-flash-1214-261214"]
+        self.assertEqual(record["display_name"], "DeepSeek-V4.1-Flash")
+        bands = {
+            offer["conditions"]["time_band"]: offer for offer in record["offers"]
+        }
+        self.assertEqual(set(bands), {"空闲时段", "高峰时段"})
+        self.assertEqual(price_lookup(bands["空闲时段"], "input")["amount"], "1.00")
+        self.assertEqual(price_lookup(bands["高峰时段"], "output")["amount"], "8.00")
+        self.assertEqual(record["source"]["url"], VOLCENGINE_PAGE_URL)
+
+    def test_a_family_price_row_expands_to_every_listed_version(self):
+        records = self.records()
+        for model_id in (
+            "deepseek-v4-1-flash-1214-261214",
+            "deepseek-v4-1-flash-260910",
+        ):
+            offer = records[model_id]["offers"][0]
+            self.assertEqual(price_lookup(offer, "input")["amount"], "1.00")
+        for model_id in (
+            "deepseek-v4-1-flash-1214-economy-261214",
+            "deepseek-v4-1-flash-economy-261017",
+        ):
+            offers = {
+                offer["conditions"]["time_band"]: offer
+                for offer in records[model_id]["offers"]
+            }
+            self.assertEqual(price_lookup(offers["空闲时段"], "input")["amount"], "0.80")
+            self.assertEqual(price_lookup(offers["高峰时段"], "input")["amount"], "1.60")
+
+    def test_lifecycle_suffixes_and_shared_display_names_match_their_list_ids(self):
+        records = self.records()
+        for model_id in ("doubao-seed-2-1-pro-260628", "doubao-seed-2-1-pro-260915"):
+            self.assertEqual(
+                price_lookup(records[model_id]["offers"][0], "input")["amount"], "3.00"
+            )
+        world = records["doubao-seed-world-1-0-preview-261215"]
+        self.assertEqual(price_lookup(world["offers"][0], "input")["amount"], "2.00")
+        image = records["doubao-seedream-5-0-flash-260915"]
+        self.assertEqual(price_lookup(image["offers"][0], "output")["amount"], "0.12")
+
+    def test_a_listed_model_without_a_price_row_stays_in_the_catalogue(self):
+        record = self.records()["doubao-seed-unpriced-261215"]
+        self.assertEqual(record["offers"], [])
+        self.assertEqual(record["source"]["url"], VOLCENGINE_LIST_URL)
+
+    def test_querying_the_price_display_name_reaches_only_that_variant(self):
+        adapter = self.adapter()
+        normal = adapter.query("DeepSeek-V4.1-Flash")
+        self.assertEqual(
+            {record["model_id"] for record in normal},
+            {"deepseek-v4-1-flash-1214-261214", "deepseek-v4-1-flash-260910"},
+        )
+        economy = adapter.query("DeepSeek-V4.1-Flash经济版")
+        self.assertEqual(
+            {record["model_id"] for record in economy},
+            {
+                "deepseek-v4-1-flash-1214-economy-261214",
+                "deepseek-v4-1-flash-economy-261017",
+            },
+        )
+        self.assertEqual(
+            {record["model_id"] for record in adapter.search("DeepSeek-V4.1-Flash")},
+            {"deepseek-v4-1-flash-1214-261214", "deepseek-v4-1-flash-260910"},
+        )
+
+    def test_a_missing_or_empty_model_list_is_a_source_error(self):
+        missing = VolcengineAdapter(
+            MappingClient({VOLCENGINE_DOC_API: json.dumps(volc_payload(VOLC_REAL_PRICING))})
+        )
+        with self.assertRaises(SourceError):
+            missing.catalog_records()
+        empty = self.adapter(model_list="# 模型列表\n\n暂无表格。\n")
+        with self.assertRaises(SourceError):
+            empty.catalog_records()
 
 
 class CacheTests(unittest.TestCase):
@@ -1477,6 +1632,103 @@ class GeminiAdapterTests(unittest.TestCase):
         self.assertEqual(adapter.list_models(), ["gemini-test", "gemma-test"])
         self.assertEqual(adapter.query("pricing-for-tools"), [])
         self.assertEqual(adapter.query("notes"), [])
+
+    def test_html_pricing_tables_and_plain_tier_labels_are_read(self):
+        markdown = """## Gemini HTML {#gemini-html}
+
+*[`gemini-html`](/docs/models/gemini-html)*
+
+Standard
+
+<table>
+<thead>
+<tr><th>Feature</th><th>Free Tier</th><th>Paid Tier, per 1M tokens in USD</th></tr>
+</thead>
+<tbody>
+<tr><th>Input price</th><th>Free of charge</th><th>$0.75 through December 31, 2026.
+$1.50 starting January 1, 2027.</th></tr>
+<tr><td>Output price (including thinking tokens)</td><td>Free of charge</td><td>$3.75</td></tr>
+</tbody>
+</table>
+
+Batch
+
+<table>
+<thead>
+<tr><th>Feature</th><th>Free Tier</th><th>Paid Tier, per 1M tokens in USD</th></tr>
+</thead>
+<tbody>
+<tr><td>Input price</td><td>Not available</td><td>$0.375</td></tr>
+</tbody>
+</table>
+
+Contributor
+
+> **Note:**
+> Invite-only tier with 50% off.
+
+<table>
+<thead>
+<tr><th>Feature</th><th>Free Tier</th><th>Paid Tier, per 1M tokens in USD*</th></tr>
+</thead>
+<tbody>
+<tr><td>Input price</td><td>Not available</td><td>$0.40</td></tr>
+</tbody>
+</table>
+"""
+        record = self.adapter(markdown).query("gemini-html")[0]
+        self.assertEqual(record["display_name"], "Gemini HTML")
+        self.assertEqual(
+            [offer["name"] for offer in record["offers"]],
+            ["standard", "batch", "contributor"],
+        )
+        standard = record["offers"][0]
+        self.assertEqual(price_lookup(standard, "input")["amount"], "0.75")
+        self.assertEqual(price_lookup(standard, "input")["list_amount"], "1.50")
+        self.assertEqual(price_lookup(standard, "output")["amount"], "3.75")
+        self.assertEqual(
+            price_lookup(record["offers"][1], "input")["amount"], "0.375"
+        )
+        self.assertEqual(
+            price_lookup(record["offers"][2], "input")["amount"], "0.40"
+        )
+
+    def test_tables_without_a_paid_tier_are_ignored(self):
+        markdown = """## Gemini Billing {#gemini-billing}
+
+*[`gemini-billing`](/docs/models/gemini-billing)*
+
+<table>
+<thead>
+<tr><th>Feature</th><th>Free Tier</th><th>Paid Tier, in USD</th></tr>
+</thead>
+<tbody>
+<tr><th>Session time: audio</th><th>Free of charge</th><th>$0.09 per minute, billed per second</th></tr>
+<tr><td>Thinking input (text)</td><td>Free of charge</td><td>$1.50 per 1M tokens</td></tr>
+<tr><td>Thinking output (including thoughts and function calls)</td><td>Free of charge</td><td>$7.50 per 1M tokens</td></tr>
+<tr><td>Context caching (thinking input)</td><td>Free of charge</td><td>$0.075 per 1M tokens (implicit caching only, 95% discount)</td></tr>
+</tbody>
+</table>
+
+### How billing works
+
+| Situation | What you pay |
+|---|---|
+| Connected | Audio rate per second |
+| Ended | $0 |
+"""
+        record = self.adapter(markdown).query("gemini-billing")[0]
+        self.assertEqual(record["model_id"], "gemini-billing")
+        offer = record["offers"][0]
+        self.assertEqual(price_lookup(offer, "input")["amount"], "1.50")
+        self.assertEqual(
+            price_lookup(offer, "input")["label"], "Thinking input (text)"
+        )
+        self.assertEqual(price_lookup(offer, "output")["amount"], "7.50")
+        self.assertEqual(price_lookup(offer, "cache_hit")["amount"], "0.075")
+        # A session-time rate is billed per minute, not per token, and is not
+        # misread as a token price.
+        self.assertEqual(len(offer["prices"]), 3)
 
 
 XIAOMI_HTML = """<div>更新时间<!-- --> <!-- -->2026 年 08 月 06 日</div>
@@ -4315,17 +4567,16 @@ class CatalogScanTests(unittest.TestCase):
         self.assertEqual([record["model_id"] for record in records], ["model-a"])
 
     def test_a_tabular_adapter_builds_every_model_from_one_document_pass(self):
-        adapter = VolcengineAdapter(
-            MappingClient({VOLCENGINE_DOC_API: json.dumps(volc_payload())})
-        )
+        adapter = VolcengineAdapter(volc_client())
         self.assertEqual(
             {record["model_id"] for record in adapter.catalog_records()},
             {
-                "doubao-seed-2.0-pro",
-                "doubao-seedream-5-0-flash",
-                "deepseek-v4-1-flash",
-                "deepseek-v4-flash正式版",
-                "deepseek-v4-pro预览版",
+                "doubao-seed-2-0-pro-260215",
+                "doubao-seed-2-2-turbo-261215",
+                "doubao-seedream-5-0-flash-260915",
+                "deepseek-v4-1-flash-1214-261214",
+                "deepseek-v4-flash-ga-260731",
+                "deepseek-v4-pro-preview-260101",
             },
         )
 

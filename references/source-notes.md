@@ -431,18 +431,33 @@ than its API. This is runtime report metadata, not part of snapshot identity.
   a catalogue model with unknown price. The public `Name` can say `Preview` or
   `预览版` even when `VersionTag` says `MAJOR`, so the displayed label also supplies
   preview lifecycle evidence.
-- Volcengine Ark: the page's `getDocDetail` JSON, reading `Result.MDContent` — the
-  Markdown its "复制markdown" button produces. `Result.Content` is the same
-  document as Slate JSON and is no longer parsed. Markdown table headings keep the
-  whole path (`大语言模型 / 在线推理（常规）`), which names the offer. Its condition
-  column is headed `条件 输入长度：千 token`, so it mentions 输入 without being a
-  price: it carries the length tier (`输入长度 [0, 32]`) and, for
-  `deepseek-v4-1-flash`, the peak/off-peak band (`空闲时段` / `高峰时段`). Reading it
-  as an input price column loses both, so it must be classified as a condition.
-  The same document prices image generation per image (`元/张`); those rows are
-  excluded from the token catalogue. Older local baselines that mislabeled such
-  rows as token prices are filtered on read without rewriting the archive, so
-  correcting the parser does not report image products as newly removed models.
+- Volcengine Ark: the price page's `getDocDetail` JSON, reading `Result.MDContent` —
+  the Markdown its "复制markdown" button produces. `Result.Content` is the same
+  document as Slate JSON and is no longer parsed. The price document only displays
+  model-family names (`DeepSeek-V4.1-Flash`, `Doubao-Seed-2.2-turbo`); the literal
+  API IDs, including dated versions such as `deepseek-v4-1-flash-1214-261214`,
+  are published by the official model-list Markdown at
+  `https://docs.volcengine.com/docs/zh/ark/model-list.md` (read directly, `200`,
+  `text/markdown`, no redirect). Both documents are read once per run: the model
+  list is the catalogue of literal IDs, and each price row is joined to its list
+  IDs by a normalized key with CJK variant suffixes (`经济版`→`-economy`,
+  `正式版`→`-ga`, `预览版`→`-preview`), dots normalized to hyphens, and 4/6-digit
+  version/date tokens stripped from list IDs (`-1214-261214`). The join is exact
+  first; remaining rows may match a list ID whose optional `-preview`/`-ga`
+  suffix the display name omits. Every matched list ID receives the family's
+  offers, while listed IDs absent from the price page remain in the catalogue with
+  empty offers. A missing or unreadable model list is a `SourceError`, never a
+  fallback to display names.
+  Markdown table headings keep the whole path (`大语言模型 / 在线推理（常规）`),
+  which names the offer. Its condition column is headed `条件 输入长度：千 token`,
+  so it mentions 输入 without being a price: it carries the length tier
+  (`输入长度 [0, 32]`) and, for `deepseek-v4-1-flash`, the peak/off-peak band
+  (`空闲时段` / `高峰时段`). Reading it as an input price column loses both, so it
+  must be classified as a condition. The same document prices image generation per
+  image (`元/张`); those rows are excluded from the token catalogue. Older local
+  baselines that mislabeled such rows as token prices are filtered on read without
+  rewriting the archive, so correcting the parser does not report image products
+  as newly removed models.
 - Tencent Cloud TokenHub: the document UI's anonymous, read-only JSON API at
   `https://cloud.tencent.com/document/cgi/document/getDocPageDetail`. POST a JSON
   object with `action: getDocPageDetail` and `payload: {id, lang: zh,
@@ -665,10 +680,18 @@ than its API. This is runtime report metadata, not part of snapshot identity.
   browser identity. Those status cookies let DevSite serve the public document
   without starting another automatic sign-in attempt. The retirement page shares
   that anonymous session; no browser cookies, account, or persisted session is used.
-  A model section is an `h2`, its service tiers are `h3`, and the section's API ids
-  are published on an italic link line (`*[`gemini-3.8-flash`](url)*`), which is a
-  better model id than the heading slug the HTML carried. Sections that price tools,
-  agents, or general notes are excluded by name. Google is the vendor that dates a
+  A model section is an `h2` (its heading may carry a DevSite `{#anchor}` suffix,
+  which is not part of the display name), and the section's API ids are published
+  on an italic link line (`*[`gemini-3.8-flash`](url)*`), which is a better model id
+  than the heading slug the HTML carried. Sections that price tools, agents, or
+  general notes are excluded by name. The copy now embeds the pricing tables as
+  HTML `<table>` blocks with the service tier as a plain paragraph (`Standard`,
+  `Batch`, `Flex`, `Priority`, `Contributor`) above the table, while older copies
+  and explanatory tables such as `How billing works` use Markdown pipe or marker
+  tables and `h3` tier headings. The adapter reads all three table shapes and
+  selects the nearest standalone tier label preceding each HTML table; a table
+  without a price column (for example the Duplex billing explanation) is ignored
+  rather than indexed as if it had one. Google is the vendor that dates a
   rate inside the price cell itself: the paid-tier column carries two dated amounts
   (`$0.75 through December 31, 2026. $1.50 starting January 1, 2027.`) across 90
   prices in 7 models, and its cache rows carry only the closing half

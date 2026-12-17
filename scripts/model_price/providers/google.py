@@ -18,6 +18,7 @@ from ..core import PriceSource, now_iso
 from ..errors import SourceError
 from ..models import model_family, model_matches, normalize_model
 from ..parsing import (
+    TextTableParser,
     cell_rates,
     dated_rate_terms,
     markdown_tables,
@@ -47,7 +48,19 @@ PRICE_TYPE_BY_LABEL = {
     "input price": "input",
     "output price": "output",
     "context caching price": "cache_hit",
+    "context caching (thinking input)": "cache_hit",
+    "thinking input": "input",
+    "thinking output": "output",
 }
+
+# DevSite's Markdown copy renders the pricing tables as HTML tables with the tier
+# name in a plain paragraph above each one, while older copies used Markdown or
+# marker tables with tier headings. Anchors are kept on the Markdown headings.
+HEADING_ANCHOR_RE = re.compile(r"\s*\{#[^}]*\}\s*$")
+HTML_TABLE_RE = re.compile(r"<table\b.*?</table\s*>", re.I | re.S)
+PRICING_TIER_LABELS = frozenset(
+    {"standard", "batch", "flex", "priority", "contributor"}
+)
 
 # A cache row publishes the hit price and the hourly storage price in one cell,
 # so the storage clause is matched whole and removed from the hit price.
@@ -82,6 +95,21 @@ def id_words(model_id: str) -> set[str]:
 
 def variant_words(display_name: str) -> set[str]:
     return id_words(normalize_model(display_name))
+
+
+def html_table_tier(gap: str) -> str:
+    """Read the tier label a Markdown copy writes above its HTML price table.
+
+    The label is a plain paragraph (``Standard``, ``Batch``, ``Contributor``);
+    explanatory prose can sit between it and the table, so the nearest
+    standalone tier label in the preceding text wins.
+    """
+    for line in reversed(gap.splitlines()):
+        text = re.sub(r"^#{1,6}\s*", "", line.strip())
+        candidate = normalize_model(marker_text(text).strip("*_ "))
+        if candidate in PRICING_TIER_LABELS:
+            return candidate
+    return "standard"
 
 
 def assign_variant_rows(
@@ -140,19 +168,37 @@ class GeminiAdapter(PriceSource):
         parts = re.split(r"^## +(.+)$", text, flags=re.M)
         sections = []
         for heading, body in zip(parts[1::2], parts[2::2]):
-            display_name = marker_text(heading)
+            display_name = marker_text(HEADING_ANCHOR_RE.sub("", heading))
             if normalize_model(display_name) in NON_MODEL_SECTIONS:
                 continue
             sections.append(
                 {
                     "display_name": display_name,
                     "model_ids": self._model_ids(body, display_name),
-                    "tables": [*markdown_tables(body), *marker_tables(body)],
+                    "tables": [
+                        *markdown_tables(body),
+                        *marker_tables(body),
+                        *self._html_tables(body),
+                    ],
                 }
             )
         if not sections:
             raise SourceError("official pricing sections were not found")
         return sections
+
+    @staticmethod
+    def _html_tables(body: str) -> list[tuple[list[str], list[list[str]]]]:
+        """Read rendered HTML price tables with the tier label above each one."""
+        tables: list[tuple[list[str], list[list[str]]]] = []
+        previous_end = 0
+        for match in HTML_TABLE_RE.finditer(body):
+            tier = html_table_tier(body[previous_end:match.start()])
+            previous_end = match.end()
+            parser = TextTableParser()
+            parser.feed(match.group(0))
+            for rows in parser.tables:
+                tables.append(([tier], rows))
+        return tables
 
     @staticmethod
     def _model_ids(body: str, display_name: str) -> list[str]:
@@ -311,11 +357,14 @@ class GeminiAdapter(PriceSource):
                 (index for index, cell in enumerate(headers) if "paid tier" in cell),
                 None,
             )
+            # Tables such as "How billing works" carry no price column at all.
+            if paid_index is None:
+                continue
             measure = unit_measure(headers[paid_index])
             # A column billed in tokens prices charges, and its rows say which
             # charge; a column billed in anything else prices whole calls, and its
             # rows say which variant.
-            if paid_index is None or measure is None or measure.endswith("tokens"):
+            if measure is None or measure.endswith("tokens"):
                 continue
             for row in rows[1:]:
                 label = clean_text(row[0])
