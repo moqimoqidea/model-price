@@ -677,6 +677,13 @@ class BlogDiscoveryRegressionTests(unittest.TestCase):
             "GPT-9 Quartz and $1B in funding", "Our latest model.", "GPT",
         ), ["GPT-9 Quartz"])
 
+    def test_generation_period_in_a_shared_title_is_punctuation_not_a_name(self) -> None:
+        self.assertEqual(publication_names(
+            "Mistral 5. Nano and Flash",
+            "Mistral 5 Nano and Flash are two models.",
+            "Mistral",
+        ), ["Mistral 5 Nano", "Mistral 5 Flash"])
+
     def test_compiled_article_keeps_inline_text_but_not_attributes_or_comparison_rates(self) -> None:
         details = compiled_article_details(LEGAL_MODULE)
         self.assertEqual(details["published_at"], "2026-10-12")

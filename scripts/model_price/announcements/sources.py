@@ -39,6 +39,7 @@ from .parsing import (
     published_date,
     release_facts,
     mentions_model,
+    normalize_subject_text,
     publication_names,
     release_note_entries,
     zhipu_release_entries,
@@ -328,10 +329,11 @@ def _read_news(
     for entry in _news_entries(spec, client, inventory):
         if not _recent(entry["published_at"], reference):
             continue
-        title = entry["title"]
+        title = normalize_subject_text(entry["title"])
         if re.search(r"bug bounty|customer story|case study", title, re.I):
             continue
-        names = _news_subjects(spec, entry.get("subject_title") or title, entry["summary"], inventory)
+        subject_title = normalize_subject_text(entry.get("subject_title") or title)
+        names = _news_subjects(spec, subject_title, entry["summary"], inventory)
         if not names and entry.get("subject_title"):
             names = _news_subjects(spec, title, entry["summary"], inventory)
         if not names and spec.transport == "atom":
@@ -345,7 +347,7 @@ def _read_news(
             spec.required_context, title + " " + entry["summary"], re.I
         ):
             continue
-        subject_title = re.sub(r"^[\w -]+[’']s\s+", "", entry.get("subject_title") or title)
+        subject_title = re.sub(r"^[\w -]+[’']s\s+", "", subject_title)
         model_subject = any(
             subject_title == name
             or subject_title.startswith(name + ":")

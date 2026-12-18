@@ -575,6 +575,42 @@ class MistralEvidenceTests(unittest.TestCase):
         result = read_publications("mistral", client, datetime.fromisoformat(NOW))
         self.assertEqual([item["model_id"] for item in result["models"]], ["Voxtral TTS"])
 
+    def test_shared_release_title_with_a_generation_period_reads_both_models(self) -> None:
+        nano = {
+            "id": 1, "slug": "mistral-5-nano", "version": None, "status": "publicPreview",
+            "name": "Mistral 5 Nano", "modelIds": ["mistral-5-nano", "mistral-5-0-nano"],
+            "aliases": ["mistral-5-nano", "mistral-5-0-nano"],
+        }
+        flash = {
+            "id": 2, "slug": "mistral-5-flash", "version": None, "status": "publicPreview",
+            "name": "Mistral 5 Flash", "modelIds": ["mistral-5-flash", "mistral-5-0-flash"],
+            "aliases": ["mistral-5-flash", "mistral-5-0-flash"],
+        }
+        news = (
+            '<a href="/news/mistral-5/"><h3>Mistral 5. Nano and Flash</h3>'
+            "<p>December 17, 2026</p></a>"
+        )
+        body = (
+            '<html><head><meta name="description" content="Mistral 5 Nano and Mistral 5 Flash launch."/></head>'
+            '<main><h1>Mistral 5. Nano and Flash</h1>'
+            '<script type="application/ld+json">{"@type": "Article", "datePublished": "2026-12-17T12:00:06.000Z"}</script>'
+            "<p>Mistral 5 Nano and Mistral 5 Flash are available in public preview today via the API.</p></main></html>"
+        )
+        client = DocumentClient({
+            MISTRAL_MODELS_URL: model_page([nano, flash]),
+            MISTRAL_NEWS_URL: news,
+            MISTRAL_NEWS_URL + "mistral-5/": body,
+        })
+        result = read_publications(
+            "mistral", client, datetime.fromisoformat("2026-12-18T09:00:00+08:00")
+        )
+        self.assertEqual(result["status"], "available")
+        self.assertEqual(
+            [item["model_id"] for item in result["models"]],
+            ["Mistral 5 Nano", "Mistral 5 Flash"],
+        )
+        self.assertTrue(all("detail_error" not in item for item in result["models"]))
+
     def test_news_remains_readable_when_the_independent_model_data_fails(self) -> None:
         client = DocumentClient({MISTRAL_MODELS_URL: SourceError("model docs unavailable")})
         result = read_publications("mistral", client, datetime.fromisoformat(NOW))

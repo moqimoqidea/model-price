@@ -384,6 +384,17 @@ def article_list_entries(text: str, base_url: str) -> list[dict[str, Any]]:
     return list(entries.values())
 
 
+def normalize_subject_text(text: str) -> str:
+    """Keep a period that follows a version as punctuation, not part of the name.
+
+    Shared release titles can write ``Mistral 5. Nano and Flash``: the period
+    separates the generation from its model names, while a decimal point is
+    followed by a digit. Left attached, it splits the version from its qualifier
+    and invents a spaced-version spelling the article never states.
+    """
+    return re.sub(r"(?<=\d)\.(?=\s)", "", text.replace("‑", "-"))
+
+
 def model_names(text: str, brands: str) -> list[str]:
     """Read versioned subjects and literal dashed names without a generation list."""
     # Lower-case narrative ends a spaced name. Dashed IDs and capitalized
@@ -395,7 +406,7 @@ def model_names(text: str, brands: str) -> list[str]:
         rf"|(?:{brands})(?:-[A-Za-z][\w.]*)+)"
     )
     names = []
-    for match in pattern.finditer(text.replace("‑", "-")):
+    for match in pattern.finditer(normalize_subject_text(text)):
         name = re.split(
             r"\s+(?:API|Tech|Technical|Tops|NEW|Officially|Becomes|A|The|For|With|Is|Are|Now|Released|Release)\b",
             match.group(),
@@ -409,6 +420,7 @@ def model_names(text: str, brands: str) -> list[str]:
 
 def publication_names(title: str, summary: str, brands: str) -> list[str]:
     """Read explicitly coordinated variants when a title abbreviates the brand."""
+    title = normalize_subject_text(title)
     names = model_names(title, brands)
     if names:
         prefix = re.split(r"[A-Za-z]*\d", names[0], maxsplit=1)[0].rstrip(" -")
