@@ -15,6 +15,7 @@ from .core import PriceSource, now_iso
 from .announcements import announcement_description, scan_announcements
 from .changes import changed_model_groups
 from .descriptions import DescriptionResolver
+from .errors import diagnostic_error
 from .diffing import (
     BASELINE_CREATED,
     BASELINE_NOT_FOUND,
@@ -35,6 +36,7 @@ from .snapshots import (
     build_snapshot,
     parse_baseline_selection,
     require_moment,
+    snapshot_regression_reason,
 )
 
 # An empty catalogue is far more likely to be a parser losing the document than
@@ -137,7 +139,15 @@ def _scan_provider(
         records = adapter.catalog_records()
         snapshot = build_snapshot(adapter, records, captured_at)
     except Exception as exc:
-        report = failed(adapter, previous, latest, captured_at, str(exc))
+        report = failed(
+            adapter,
+            previous,
+            latest,
+            captured_at,
+            diagnostic_error(
+                exc, provider=adapter.provider_name, stage="price catalogue"
+            ),
+        )
     else:
         report = None
     if report is None and not snapshot["models"]:
@@ -149,6 +159,16 @@ def _scan_provider(
             "the source published no model",
             status=EMPTY_SCAN,
         )
+    if report is None:
+        regression = snapshot_regression_reason(latest, snapshot)
+        if regression:
+            report = failed(
+                adapter,
+                previous,
+                latest,
+                captured_at,
+                f"source structure changed: {regression}",
+            )
     if report is None:
         store.write(adapter.provider_id, snapshot)
         report = compare_snapshots(

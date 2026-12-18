@@ -2,7 +2,28 @@
 
 from __future__ import annotations
 
+import logging
+from pathlib import Path
+
 from .privacy import safe_diagnostic
+
+_LOGGER = logging.getLogger("model_price.errors")
+
+
+def configure_error_log(directory: Path) -> None:
+    """Keep full unexpected tracebacks in a local log, out of public reports."""
+    if _LOGGER.handlers:
+        return
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        handler = logging.FileHandler(directory / "errors.log", encoding="utf-8")
+    except OSError:
+        return
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    handler.setLevel(logging.DEBUG)
+    _LOGGER.addHandler(handler)
+    _LOGGER.setLevel(logging.DEBUG)
+    _LOGGER.propagate = False
 
 
 class _PublicDiagnosticError(RuntimeError):
@@ -14,6 +35,28 @@ class _PublicDiagnosticError(RuntimeError):
 
 class SourceError(_PublicDiagnosticError):
     """A provider's official source could not be fetched or parsed."""
+
+
+def diagnostic_error(
+    exc: BaseException, *, provider: str | None = None, stage: str = "source"
+) -> str:
+    """Describe a failed read without exposing parser internals in the report.
+
+    Expected source failures already carry an actionable message and are kept
+    verbatim. Unexpected implementation exceptions are logged with their
+    traceback locally and reduced to a stable statement that the official
+    document shape changed or was malformed.
+    """
+    if isinstance(exc, SourceError):
+        return str(exc)
+    _LOGGER.debug(
+        "unexpected %s error for %s", stage, provider or "provider", exc_info=exc
+    )
+    subject = f"{provider} " if provider else ""
+    return safe_diagnostic(
+        f"{subject}{stage} could not be parsed: the official document "
+        "structure changed or contains unexpected data"
+    )
 
 
 class RequestBudgetExceeded(SourceError):

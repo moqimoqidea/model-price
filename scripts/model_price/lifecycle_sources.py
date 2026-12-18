@@ -7,6 +7,7 @@ an unreadable notice is never interpreted as a withdrawn model.
 
 from __future__ import annotations
 
+import html
 import json
 import re
 from datetime import datetime
@@ -617,6 +618,52 @@ class GrayModelRowParser(HTMLParser):
             self.gray = False
 
 
+def google_markdown_tables(
+    document: str,
+) -> list[tuple[list[str], list[list[str]]]]:
+    """Read the Markdown source DevSite serves inside its noscript pre block.
+
+    Google's documentation shell renders client-side and embeds the page's
+    Markdown source escaped inside ``<noscript><pre>``. That source carries the
+    tables as HTML tags and headings as Markdown ``##``/``###`` lines, so decode
+    the entities and turn the headings into HTML headings for the shared table
+    reader to keep the Deprecated models section context.
+    """
+    pre = re.search(
+        r"<noscript>\s*<pre[^>]*>(.*?)</pre>\s*</noscript>",
+        document,
+        re.S | re.I,
+    )
+    if pre:
+        source = html.unescape(pre.group(1))
+    elif "&lt;table" in document:
+        source = html.unescape(document)
+    else:
+        source = document
+
+    def html_heading(match: re.Match[str]) -> str:
+        level = len(match.group(1))
+        title = re.sub(r"\s*\{#[^}]*\}\s*$", "", match.group(2)).strip()
+        return f"<h{level}>{title}</h{level}>"
+
+    converted = re.sub(
+        r"^(#{1,6})\s+(.+?)\s*$", html_heading, source, flags=re.M
+    )
+    return [
+        (
+            headings,
+            [
+                [
+                    clean_text(re.sub(r"`", "", markdown_link_text(cell)))
+                    for cell in row
+                ]
+                for row in rows
+            ],
+        )
+        for headings, rows in headed_document_tables(converted)
+    ]
+
+
 def google_marker_tables(
     document: str,
 ) -> list[tuple[list[str], list[list[str]]]]:
@@ -648,7 +695,7 @@ def gemini_events(document: str) -> list[LifecycleEvent]:
     gray_rows.feed(document)
     found = []
     for headings, rows in [
-        *headed_document_tables(document),
+        *google_markdown_tables(document),
         *google_marker_tables(document),
     ]:
         if not rows or rows[0][:3] != ["Model", "Release date", "Shutdown date"]:

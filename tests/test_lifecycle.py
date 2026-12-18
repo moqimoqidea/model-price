@@ -221,6 +221,41 @@ class OfficialSourceTests(unittest.TestCase):
             ["gemini-retired-dated", "gemini-retired-undated"],
         )
 
+    def test_google_noscript_markdown_tables_keep_retired_section_context(self):
+        page = """<html><body><app-root></app-root><noscript><pre>&gt; ## AI Agent Context
+&gt; - Full documentation index: https://aistudio.google.com/llms.txt
+
+## Gemini 4 models {#gemini-4-models}
+
+&lt;table&gt;
+&lt;thead&gt;&lt;tr&gt;&lt;th&gt;Model&lt;/th&gt;&lt;th&gt;Release date&lt;/th&gt;&lt;th&gt;Shutdown date&lt;/th&gt;&lt;th&gt;Recommended replacement&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;&lt;td&gt;`gemini-4-live`&lt;/td&gt;&lt;td&gt;December 2, 2026&lt;/td&gt;&lt;td&gt;December 15, 2027&lt;/td&gt;&lt;td&gt;`gemini-4-carbon`&lt;/td&gt;&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+
+### Deprecated models {#gemini-4-deprecated-models}
+
+&lt;table&gt;
+&lt;thead&gt;&lt;tr&gt;&lt;th&gt;Model&lt;/th&gt;&lt;th&gt;Release date&lt;/th&gt;&lt;th&gt;Shutdown date&lt;/th&gt;&lt;th&gt;Recommended replacement&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;&lt;td&gt;`gemini-4-argon`&lt;/td&gt;&lt;td&gt;October 13, 2026&lt;/td&gt;&lt;td&gt;No shutdown date announced&lt;/td&gt;&lt;td&gt;`gemini-4-carbon`&lt;/td&gt;&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+</pre></noscript></body></html>"""
+        found = {item["model_id"]: item for item in gemini_events(page)}
+        self.assertEqual(set(found), {"gemini-4-live", "gemini-4-argon"})
+        self.assertEqual(
+            found["gemini-4-live"]["notice_status"], "scheduled"
+        )
+        self.assertTrue(found["gemini-4-live"]["eos_earliest"])
+        self.assertEqual(found["gemini-4-live"]["eos_at"], "2027-12-15")
+        self.assertEqual(found["gemini-4-live"]["replacement"], "gemini-4-carbon")
+        self.assertEqual(
+            found["gemini-4-argon"]["notice_status"], "retired"
+        )
+        self.assertIsNone(found["gemini-4-argon"]["eos_at"])
+
     def test_google_marker_tables_keep_scheduled_and_deprecated_rows_apart(self) -> None:
         page = """# Gemini deprecations
 ## Gemini 3 models  {% id="gemini-3-models" %}
@@ -693,7 +728,9 @@ class LifecycleScanTests(unittest.TestCase):
         self.assertIn("【退役日期更新】o1", message)
         self.assertIn("2026-10-01 → 2026-10-03", message)
         self.assertNotIn("pricing unavailable", message)
-        self.assertIn("pricing unavailable", scan_notes(result))
+        notes = scan_notes(result)
+        self.assertNotIn("RuntimeError", notes)
+        self.assertIn("price catalogue could not be parsed", notes)
 
     def test_due_shutdown_marks_even_a_still_priced_model_delisted(self):
         class PriceAdapter:

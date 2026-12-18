@@ -9,6 +9,7 @@ from typing import Any, Iterable
 from .caching import CacheStore, CachedPriceSource
 from .core import HttpClient, PriceSource, now_iso
 from .descriptions import DescriptionResolver, query_targets
+from .errors import diagnostic_error
 from .models import normalize_model
 from .paths import DEFAULT_CACHE_DIR
 from .privacy import safe_diagnostic
@@ -160,7 +161,16 @@ def query_adapters(
                 )
             )
         except Exception as exc:
-            checks.append(source_status(adapter, "source_error", checked_at, str(exc)))
+            checks.append(
+                source_status(
+                    adapter,
+                    "source_error",
+                    checked_at,
+                    diagnostic_error(
+                        exc, provider=adapter.provider_name, stage="price catalogue"
+                    ),
+                )
+            )
     payload = {
         "query": model,
         "match_mode": "exact" if exact else "model_family",

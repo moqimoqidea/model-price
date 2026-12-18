@@ -4511,6 +4511,67 @@ class DeltaScanTests(unittest.TestCase):
             self.assertEqual(empty["providers"][0]["status"], "empty_scan")
             self.assertEqual(store.read("fake")["captured_at"], "2026-09-16T10:00:00+08:00")
 
+    def test_a_scan_that_loses_all_prices_keeps_the_last_baseline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = SnapshotStore(Path(directory))
+            scan_providers(
+                [
+                    ScannedProvider(
+                        [
+                            scanned_record("m1", "M1", "2", "8"),
+                            scanned_record("m2", "M2", "3", "12"),
+                        ]
+                    )
+                ],
+                store,
+                captured_at="2026-09-16T10:00:00+08:00",
+            )
+            unpriced = [
+                make_record(
+                    "fake",
+                    "假渠道",
+                    model_id,
+                    model_id.upper(),
+                    "中国区",
+                    [],
+                    "https://example.test/fake",
+                    "test",
+                    "2026-09-17T00:00:00+08:00",
+                )
+                for model_id in ("m1", "m2")
+            ]
+            degraded = scan_providers(
+                [ScannedProvider(unpriced)],
+                store,
+                captured_at="2026-09-17T10:00:00+08:00",
+            )
+            report = degraded["providers"][0]
+            self.assertEqual(report["status"], "source_error")
+            self.assertIn("no priced offers were read", report["error"])
+            self.assertEqual(store.read("fake")["captured_at"], "2026-09-16T10:00:00+08:00")
+            self.assertEqual(len(list(store.iter_history("fake"))), 1)
+
+    def test_an_unexpected_parser_error_hides_internal_text_in_scan_notes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = SnapshotStore(Path(directory))
+            payload = scan_providers(
+                [
+                    ScannedProvider(
+                        error=TypeError(
+                            "list indices must be integers or slices, not NoneType"
+                        )
+                    )
+                ],
+                store,
+                captured_at="2026-09-17T10:00:00+08:00",
+            )
+            report = payload["providers"][0]
+            self.assertEqual(report["status"], "source_error")
+            self.assertIn("price catalogue could not be parsed", report["error"])
+            self.assertNotIn("list indices", report["error"])
+            self.assertNotIn("NoneType", report["error"])
+            self.assertIn("price catalogue could not be parsed", scan_notes(payload))
+
     def test_the_summary_counts_every_provider_and_every_change(self):
         with tempfile.TemporaryDirectory() as directory:
             store = SnapshotStore(Path(directory))

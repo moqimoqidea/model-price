@@ -22,7 +22,7 @@ from ..descriptions.sources import (
     ZhipuDescriptionSource,
 )
 from ..descriptions.parsing import markdown_summary, prose_paragraphs
-from ..errors import SourceError
+from ..errors import SourceError, diagnostic_error
 from ..mistral_catalogue import MISTRAL_NEWS_URL, read_catalogue as read_mistral_catalogue
 from ..parsing import date_value, models_named_in
 from .documents import read_public_article, read_rspress_blog_entries
@@ -321,7 +321,10 @@ def _read_news(
             # A missing catalogue cannot suppress independently readable news.
             # Versioned subjects still parse; incomplete unversioned coverage
             # remains a partial source error and cannot replace an archive.
-            errors.append(f"official release subject inventory: {exc}")
+            errors.append(
+                "official release subject inventory: "
+                + diagnostic_error(exc, stage="publication source inventory")
+            )
     for entry in _news_entries(spec, client, inventory):
         if not _recent(entry["published_at"], reference):
             continue
@@ -383,7 +386,10 @@ def _read_news(
                         "official release page did not identify its indexed model"
                     )
             except Exception as exc:
-                detail_error = f"{entry['url']}: {exc}"
+                detail_error = (
+                    f"{entry['url']}: "
+                    f"{diagnostic_error(exc, stage='publication source')}"
+                )
                 errors.append(detail_error)
                 details = {}
         when = details.get("published_at") or entry["published_at"]
@@ -786,7 +792,9 @@ def read_publications(
             models.extend(found)
             errors.extend(f"{url}: {error}" for error in failures)
         except Exception as exc:
-            errors.append(f"{url}: {exc}")
+            errors.append(
+                f"{url}: {diagnostic_error(exc, stage='publication source')}"
+            )
     return {
         **policy,
         "status": "source_error" if errors else "available",

@@ -337,10 +337,15 @@ Legacy Models 表只说明旧版状态；没有公布日期的条目不会被补
 【目录下架】只表示从所监测的目录移除，不等同于 API 停服。各官方来源和适用范围见
 [references/source-notes.md](references/source-notes.md)。
 
-核对 13 家供应商当前官方下架证据，可运行
+核对各供应商当前官方下架证据，可运行
 `python3 scripts/audit_model_retirements.py`；用 `--provider PROVIDER` 限定一家，
 `--timezone Asia/Shanghai` 指定无时区日期的判断日。脚本不写缓存或历史，JSON 中逐条保留
 模型原始 ID、官方来源 URL、日期、替换方式和截至检查时是否有确切下架证据。
+
+核对所有登记价格源的当前解析契约与覆盖度，可运行
+`python3 scripts/audit_sources.py`；用 `--provider PROVIDER` 限定一家。脚本只读，不写缓存、
+快照或基线，输出每个渠道的模型数、有报价模型数、报价项数和价格条数；解析失败、空目录或
+只解析到模型却没有报价时会以非零状态退出，适合定时提前发现官方页面改版。
 
 **回溯对比。** 每次成功扫描都会按渠道留下带时间戳的历史，目录未变也照常归档。
 `--since yesterday` 取昨天最后一份，`--since yesterday-first` 取昨天最早一份成功基线，

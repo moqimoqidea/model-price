@@ -11,6 +11,7 @@ from datetime import date, datetime, timezone
 from typing import Any, Iterable
 
 from .documents import document_evidence
+from .errors import diagnostic_error
 from .lifecycle_sources import read_events
 from .paths import LIFECYCLE_SCHEMA_VERSION, SNAPSHOT_SCHEMA_VERSION
 from .privacy import safe_diagnostic
@@ -129,7 +130,13 @@ def scan_lifecycle(
             "changes": changes,
         }
     except Exception as exc:
-        return _failed(archived, str(exc), reference_at)
+        return _failed(
+            archived,
+            diagnostic_error(
+                exc, provider=adapter.provider_name, stage="retirement notice"
+            ),
+            reference_at,
+        )
 
 
 def _failed(

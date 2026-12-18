@@ -184,6 +184,10 @@ class GeminiAdapter(PriceSource):
             )
         if not sections:
             raise SourceError("official pricing sections were not found")
+        if not any(section["tables"] for section in sections):
+            # A copy whose tables changed shape can still yield model headings;
+            # publishing those headings with no offers would hide the parse loss.
+            raise SourceError("official pricing tables were not found")
         return sections
 
     @staticmethod

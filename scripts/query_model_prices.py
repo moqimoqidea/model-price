@@ -25,6 +25,7 @@ if __package__ in (None, ""):
 
 from model_price.budget import DEFAULT_MAX_CHARS
 from model_price.core import now_iso, write_json
+from model_price.errors import configure_error_log, diagnostic_error
 from model_price.delta import scan_providers
 from model_price.descriptions import build_description_resolver
 from model_price.documents import DocumentClient
@@ -232,6 +233,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
+    configure_error_log(getattr(args, "cache_dir", DEFAULT_CACHE_DIR))
     if args.command == "render":
         try:
             print(
@@ -330,7 +332,14 @@ def main() -> int:
         try:
             payload = catalog_payload(adapter, args.prefix)
         except Exception as exc:
-            payload = source_status(adapter, "source_error", now_iso(), str(exc))
+            payload = source_status(
+                adapter,
+                "source_error",
+                now_iso(),
+                diagnostic_error(
+                    exc, provider=adapter.provider_name, stage="price catalogue"
+                ),
+            )
 
     if skill_update:
         payload["skill_update"] = skill_update

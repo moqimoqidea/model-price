@@ -58,6 +58,7 @@ claiming the checkout is current. Do not replace a Git checkout by copying files
 │   ├── query_model_prices.py    the stable CLI entry point — argument parsing and dispatch only
 │   ├── update_tencent_model_mirror.py   offline maintenance entry point
 │   ├── audit_model_retirements.py       read-only official evidence audit
+│   ├── audit_sources.py                 read-only price-source contract audit
 │   └── model_price/             the implementation
 │       ├── __init__.py          the responsibility split, restated for a reader
 │       ├── paths.py             filesystem anchors, cache TTL, schema versions
@@ -455,6 +456,7 @@ even when the tests still pass.
 | Change official model-publication discovery | `announcements/sources.py` and `announcements/parsing.py`, plus `references/source-notes.md` |
 | Change release archives, access comparisons, or literal identity joins | `announcements/core.py`, plus `references/schema.md` and its own version in `paths.py` |
 | Audit current official retirement evidence | `scripts/audit_model_retirements.py`; keep vendor readers in `lifecycle_sources.py` |
+| Audit registered price-source contracts | `scripts/audit_sources.py`; keep provider adapters and their parse stats as the source of truth |
 | Change retries, timeouts, request budgets, or HTTP diagnostics | `core.py`, plus the network policy in `references/source-notes.md` |
 | Change OpenAI document transport or Docs MCP fallback | `documents.py`, plus `references/source-notes.md`; keep price and introduction parsers independent |
 | Refresh the Tencent mirror | `scripts/update_tencent_model_mirror.py` |
@@ -542,6 +544,7 @@ python3 scripts/query_model_prices.py delta --since 2026-09-19T23:59:59+08:00
 python3 scripts/query_model_prices.py compare deepseek-flash --format message --max-chars 1200
 python3 scripts/update_tencent_model_mirror.py CAPTURE.json
 python3 scripts/audit_model_retirements.py --provider zhipu
+python3 scripts/audit_sources.py --provider google
 ```
 
 Tests never touch the network. GET readers accept an object with `get_text`; JSON

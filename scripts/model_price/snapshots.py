@@ -209,11 +209,64 @@ def build_snapshot(
             "kind": provider.source_kind,
             "updated_at": latest_update(models.values()),
         },
+        "parse_stats": {
+            "model_count": len(models),
+            "priced_model_count": sum(
+                1 for entry in models.values() if entry["offers"]
+            ),
+            "offer_count": sum(len(entry["offers"]) for entry in models.values()),
+            "price_count": sum(
+                len(offer["prices"])
+                for entry in models.values()
+                for offer in entry["offers"]
+            ),
+        },
         "models": {key: models[key] for key in sorted(models)},
     }
     if documents:
         snapshot["source"]["documents"] = list(documents.values())
     return snapshot
+
+
+def snapshot_regression_reason(
+    previous: dict[str, Any] | None, current: dict[str, Any]
+) -> str | None:
+    """Detect a catalogue that parsed far fewer priced models than the last one.
+
+    A document-shape change can leave every section readable while silently
+    producing no offers. Writing that result would archive the parser regression
+    as a real catalogue change and replace the last usable baseline. Only large
+    price-coverage collapses with a stable model count are rejected; genuine
+    withdrawals still reach the normal comparison path.
+    """
+    if not previous:
+        return None
+    previous_models = previous.get("models") or {}
+    current_models = current.get("models") or {}
+    previous_priced = sum(
+        1 for model in previous_models.values() if model.get("offers")
+    )
+    current_priced = sum(
+        1 for model in current_models.values() if model.get("offers")
+    )
+    if previous_priced <= 0:
+        return None
+    if current_priced == 0:
+        return (
+            f"no priced offers were read for {len(current_models)} models; "
+            f"the previous baseline had {previous_priced} priced models"
+        )
+    if (
+        previous_priced >= 5
+        and len(previous_models) >= 5
+        and len(current_models) >= len(previous_models) * 0.8
+        and current_priced <= previous_priced * 0.2
+    ):
+        return (
+            f"priced offers fell from {previous_priced} to {current_priced} models "
+            f"while the model count stayed at {len(current_models)}"
+        )
+    return None
 
 
 def latest_update(models: Iterable[dict[str, Any]]) -> str | None:
